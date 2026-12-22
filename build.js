@@ -76,6 +76,7 @@ const scriptFor = target => 'window.CT = window.CT || {};\nCT.BUILD = ' +
 
 /* ---------- dist/burns.html: preview in Claude (the host adds <head>) ---------- */
 const preview = `<title>${APP.name}</title>
+<meta name="claude:search" content="Card games for phones, played against computer players or online with friends in a room with a code: Burns (follow the suit and empty your hand), Pass-Roun Donkey, Bull (a bluffing game, like Cheat or BS) and Strip-Me (like Beggar My Neighbour). A wooden card table with green-blue felt and painted signs, tutorials, sounds and music.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <meta name="theme-color" content="${APP.color}">
 <link rel="preconnect" href="https://fonts.googleapis.com">

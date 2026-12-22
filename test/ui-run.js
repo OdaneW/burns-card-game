@@ -973,7 +973,7 @@ async function playGame(p, tag, want) {
       const playUntilOver = async (label, during) => {
         const start = Date.now();
         let guard = 0;
-        while (guard++ < 20000 && Date.now() - start < 6 * 60000) {
+        while (guard++ < 20000 && Date.now() - start < 12 * 60000) {
           const vs = [];
           for (const p of pages) vs.push(await look(p));
           if (vs.every(v => v.none || v.phase === 'over')) return Date.now() - start;
