@@ -55,18 +55,18 @@
     this.build();
     var self = this;
     this.unsub = session.on(function () { self.update(); });
-    this.onResize = function () { if (self.v) self.layoutHand(sortHand(self.v.hand)); };
+    this.onResize = function () { if (self.v) self.cards.layout(sortHand(self.v.hand)); };
     window.addEventListener('resize', this.onResize);
     this.update();
   }
 
+  UI.tableMotion(BullTable.prototype);   // hide, unhide, run, after, send, shake…
+
   BullTable.prototype.destroy = function () {
     if (this.unsub) this.unsub();
     window.removeEventListener('resize', this.onResize);
-    clearTimeout(this.overTimer);
+    this.stopMotion();
     this.root.innerHTML = '';
-    var fx = document.getElementById('fx');
-    if (fx) fx.innerHTML = '';
   };
 
   BullTable.prototype.name = function (pid) {
@@ -116,7 +116,7 @@
           '<div class="bl-reveal" id="b-reveal" hidden></div>' +
         '</div>' +
       '</div>' +
-      '<div class="status" id="b-status" aria-live="polite"><p class="status-main"></p><p class="status-sub"></p></div>' +
+      '<div class="status" id="b-status" aria-live="polite" data-toast><p class="status-main"></p><p class="status-sub"></p></div>' +
       '<div class="bl-me" id="b-me">' +
         '<div class="bl-me-info">' + avatarHtml('Y') + '<div class="bl-me-text"><span class="me-name">You</span><span class="me-count" id="b-mecount"></span></div></div>' +
         '<div class="bl-actions">' +
@@ -137,8 +137,8 @@
       seat.style.top = (at.y * 100) + '%';
       seat.style.setProperty('--paint', PAINTS[i % PAINTS.length]);
       seat.innerHTML = avatarHtml(p.name.charAt(0)) +
-        '<span class="seat-name">' + UI.esc(p.name) + '</span>' +
-        '<span class="bl-count"><span class="card back" aria-hidden="true"></span><b></b></span>' +
+        '<span class="plate"><span class="seat-name">' + UI.esc(p.name) + '</span>' +
+        '<span class="bl-count"><span class="card back" aria-hidden="true"></span><b></b></span></span>' +
         '<span class="bl-bubble" style="visibility:hidden">·</span>';
       table.appendChild(seat);
       self.seatEls[p.id] = {
@@ -176,14 +176,20 @@
       handWrap: this.root.querySelector('#b-handwrap'),
       hand: this.root.querySelector('#b-hand')
     };
-    this.renderAudio();
+    this.app.paintAudio();
 
     this.root.querySelector('#b-menu').addEventListener('click', function () { self.app.openMenu(); });
-    this.el.music.addEventListener('click', function () { self.app.toggleMusic(); self.renderAudio(); });
-    this.el.sound.addEventListener('click', function () { self.app.toggleSound(); self.renderAudio(); });
-    this.el.hand.addEventListener('click', function (e) {
-      var btn = e.target.closest('.hcard');
-      if (btn) self.tapCard(btn.dataset.id, btn);
+    this.el.music.addEventListener('click', function () { self.app.toggleMusic(); });
+    this.el.sound.addEventListener('click', function () { self.app.toggleSound(); });
+    this.cards = new UI.Hand({
+      wrap: this.el.handWrap, hand: this.el.hand, els: this.handEls, gap: 8, twoRows: true,
+      flick: function (id) { return self.canFlick(id); },
+      play: function (id) {   // along with any you've picked
+        self.cards.flickKnown();
+        if (self.selected.indexOf(id) < 0) self.selected.push(id);
+        return self.play();
+      },
+      tap: function (id, el) { self.tapCard(id, el); }
     });
     this.el.play.addEventListener('click', function () { self.play(); });
     // called on the press: a moment can decide whether the window is still open
@@ -191,16 +197,6 @@
     this.el.bull.addEventListener('keydown', function (e) {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); self.callBull(); }
     });
-  };
-
-  BullTable.prototype.renderAudio = function () {
-    var m = UI.Music.on, s = UI.Sound.on;
-    this.el.music.innerHTML = m ? UI.icon.musicOn : UI.icon.musicOff;
-    this.el.music.setAttribute('aria-label', m ? 'Music on. Tap to turn it off.' : 'Music off. Tap to turn it on.');
-    this.el.music.classList.toggle('off', !m);
-    this.el.sound.innerHTML = s ? UI.icon.soundOn : UI.icon.soundOff;
-    this.el.sound.setAttribute('aria-label', s ? 'Sound effects on. Tap to mute.' : 'Sound effects off. Tap to turn on.');
-    this.el.sound.classList.toggle('off', !s);
   };
 
   /* ---------- update cycle ---------- */
@@ -212,9 +208,13 @@
     this.v = v;
     var pre = (events.length && prev && !this.quiet) ? this.capture() : null;
     var plan = (!this.quiet && events.length) ? this.plan(events, pre, v) : { flights: [] };
+    this.suspense(events, v);
     this.render(v);
     if (plan.flights.length) this.run(plan);
     if (!this.quiet) this.react(events, v);
+    if (prev && !this.quiet && v.phase === 'play' && v.turn === this.me && !(prev.phase === 'play' && prev.turn === this.me)) {
+      this.after(520, function () { UI.Sound.play('turn'); UI.buzz(12); });
+    }
     var self = this;
     events.forEach(function (e) { self.logEvent(e, v); });
     if (events.length) this.lastSeq = events[events.length - 1].seq;
@@ -224,13 +224,23 @@
 
     if (v.phase === 'over' && !this.overShown) {
       this.overShown = true;
-      this.overTimer = setTimeout(function () { self.app.showResult(self.v); }, events.length ? 2200 : 200);
+      this.after(events.length ? 2200 : 200, function () { self.app.showResult(self.v); });
     }
+  };
+
+  /* The called cards turn over one by one; the verdict (the stamp, the line under
+     the table, who was caught) comes once the last of them is up. */
+  BullTable.prototype.suspense = function (events, v) {
+    var called = events.some(function (e) { return e.type === 'bull'; }) && v.reveal;
+    if (!called) { if (v.phase !== 'reveal') this.root.classList.remove('turning'); return; }
+    var wait = this.turnWait = this.quiet || UI.reducedMotion ? 0 : 150 + (v.reveal.n - 1) * 150 + 510;
+    this.root.style.setProperty('--wait', wait + 'ms');
+    if (wait) UI.again(this.root, 'turning'); else this.root.classList.remove('turning');
   };
 
   BullTable.prototype.capture = function () {
     var pre = { hand: {} };
-    for (var id in this.handEls) pre.hand[id] = this.handEls[id].getBoundingClientRect();
+    for (var id in this.handEls) pre.hand[id] = this.cards.placeOf(id);   // under your finger, if you flicked it
     return pre;
   };
 
@@ -244,25 +254,25 @@
         var mine = e.mine ? sortHand(e.mine.hand) : [];
         var gap = Math.min(45, 1100 / Math.max(1, mine.length));
         mine.forEach(function (c, i) {
-          add({ from: 'pile', to: 'h:' + c.id, card: c, delay: 120 + i * gap, duration: 300, hide: 'h:' + c.id, sound: i % 2 ? null : 'deal' });
+          add({ from: 'pile', to: 'h:' + c.id, card: c, turn: true, delay: 120 + i * gap, duration: 400, hide: 'h:' + c.id, sound: i % 2 ? null : 'deal' });
         });
         e.order.forEach(function (pid, k) {
           if (pid === me) return;
-          for (var r = 0; r < 3; r++) add({ from: 'pile', to: 'seat:' + pid, card: null, delay: 160 + (r * e.order.length + k) * 70, duration: 300 });
+          for (var r = 0; r < 3; r++) add({ from: 'pile', to: 'seat:' + pid, card: null, delay: 160 + (r * e.order.length + k) * 70, duration: 340 });
         });
       } else if (e.type === 'play') {
         var cards = e.player === me && e.mine ? e.mine.cards : null;
         for (var i = 0; i < e.n; i++) {
           var c = cards ? cards[i] : null;
-          add({ fromRect: c && pre ? pre.hand[c.id] : null, from: 'seat:' + e.player, to: 'pile', card: null, delay: i * 70, duration: 380 });
+          add({ fromRect: c && pre ? pre.hand[c.id] : null, from: 'seat:' + e.player, to: 'pile', card: c, turn: 'down', delay: i * 70, duration: 420, sound: i ? null : 'play', land: 'land' });
         }
       } else if (e.type === 'pickup') {
         if (e.player === me && e.mine) {
           sortHand(e.mine.cards).forEach(function (c, i) {
-            if (i < 10) add({ from: 'pile', to: 'h:' + c.id, card: null, delay: i * 55, duration: 380, hide: 'h:' + c.id });
+            if (i < 10) add({ from: 'pile', to: 'h:' + c.id, card: c, turn: true, delay: i * 55, duration: 420, hide: 'h:' + c.id, sound: i % 2 ? null : 'deal' });
           });
         } else {
-          for (var j = 0; j < Math.min(6, e.count); j++) add({ from: 'pile', to: 'seat:' + e.player, card: null, delay: j * 55, duration: 380 });
+          for (var j = 0; j < Math.min(6, e.count); j++) add({ from: 'pile', to: 'seat:' + e.player, card: null, delay: j * 55, duration: 400, sound: j % 2 ? null : 'deal' });
         }
       }
     });
@@ -282,26 +292,6 @@
       return s ? s.stack : null;
     }
     return null;
-  };
-
-  BullTable.prototype.run = function (plan) {
-    var self = this;
-    plan.flights.forEach(function (f) {
-      var from = f.fromRect ? null : self.target(f.from);
-      var to = self.target(f.to);
-      if (f.sound) setTimeout(function () { UI.Sound.play(f.sound); }, f.delay || 0);
-      UI.fly({ from: from, fromRect: f.fromRect, to: to, card: f.card, delay: f.delay, duration: f.duration })
-        .then(function () { if (f.hide) self.unhide(f.hide); });
-    });
-  };
-
-  BullTable.prototype.hide = function (key) { this.hidden[key] = (this.hidden[key] || 0) + 1; };
-  BullTable.prototype.unhide = function (key) {
-    this.hidden[key] = Math.max(0, (this.hidden[key] || 0) - 1);
-    if (this.hidden[key]) return;
-    delete this.hidden[key];
-    var el = this.target(key);
-    if (el) el.style.visibility = '';
   };
 
   /* ---------- rendering ---------- */
@@ -345,7 +335,7 @@
   };
 
   BullTable.prototype.renderCenter = function (v) {
-    var r = v.reveal;
+    var r = v.reveal, quiet = this.quiet;
     var showReveal = v.phase === 'reveal' && r;
     this.el.center.classList.toggle('revealing', !!showReveal);
     this.el.reveal.hidden = !showReveal;
@@ -374,9 +364,8 @@
       this.el.exposed.innerHTML = '<p class="bl-exposed-head">' + this.poss(x.by).replace(/^your/, 'Your') + ' ' + owned(x.rank, x.n) + '</p><div class="bl-exposed-cards"></div>';
       var row = this.el.exposed.querySelector('.bl-exposed-cards');
       x.cards.forEach(function (c, i) {
-        var el = UI.makeCard(c);
+        var el = UI.turnUp(c, quiet ? null : 100 + i * 110);
         el.classList.toggle('wrong', c.rank !== x.rank);
-        el.style.setProperty('--i', i);
         row.appendChild(el);
       });
     }
@@ -389,13 +378,13 @@
     var key = r.no + ':' + r.challenger;
     if (this.el.reveal.dataset.key === key) return;
     this.el.reveal.dataset.key = key;
+    this.el.reveal.style.setProperty('--n', r.cards.length);
     this.el.reveal.innerHTML = '<p class="bl-reveal-head">' + this.poss(r.accused).replace(/^your/, 'Your') + ' ' + owned(r.rank, r.n) + ':</p>' +
       '<div class="bl-reveal-cards"></div><p class="bl-stamp ' + (r.lie ? 'lie' : 'true') + '">' + (r.lie ? 'Bluff!' : 'True!') + '</p>';
     var row = this.el.reveal.querySelector('.bl-reveal-cards');
     r.cards.forEach(function (c, i) {
-      var el = UI.makeCard(c);
+      var el = UI.turnUp(c, quiet ? null : 150 + i * 150);
       el.classList.toggle('wrong', c.rank !== r.rank);
-      el.style.setProperty('--i', i);
       row.appendChild(el);
     });
   };
@@ -528,35 +517,7 @@
     for (var id in this.handEls) {
       if (!keep[id]) { this.handEls[id].parentNode.removeChild(this.handEls[id]); delete this.handEls[id]; }
     }
-    this.layoutHand(cards);
-  };
-
-  /* One row while the cards fit; two overlapping rows for a big hand. */
-  BullTable.prototype.layoutHand = function (cards) {
-    var wrap = this.el.handWrap;
-    var cs = getComputedStyle(wrap);
-    var W = wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    var cw = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hcw')) || 58;
-    var n = cards.length;
-    var two = n > 1 && (W - cw) / (n - 1) < cw * 0.36;
-    wrap.classList.toggle('two', two);
-    this.el.hand.style.width = W + 'px';
-    var rows = two ? [cards.slice(0, Math.ceil(n / 2)), cards.slice(Math.ceil(n / 2))] : [cards];
-    var lift = cw * 1.4 * 0.56;
-    var self = this;
-    rows.forEach(function (row, ri) {
-      var m = row.length;
-      var step = m > 1 ? Math.min(cw + 8, (W - cw) / (m - 1)) : 0;
-      var total = m ? (m - 1) * step + cw : 0;
-      var offset = Math.max(0, (W - total) / 2);
-      row.forEach(function (c, i) {
-        var el = self.handEls[c.id];
-        if (!el) return;
-        el.style.left = (offset + i * step) + 'px';
-        el.style.bottom = (two && ri === 0 ? lift + 4 : 4) + 'px';
-        el.style.zIndex = String(ri * 100 + i + 1);   // a picked card rises, but never covers its neighbours
-      });
-    });
+    this.cards.layout(cards);
   };
 
   /* ~20×/s from the app loop: turn timers, and Play waiting for Bull calls. */
@@ -610,7 +571,10 @@
       this.shake(el);
       UI.toast('You can play up to four cards at a time.');
       return;
-    } else this.selected.push(id);
+    } else {
+      this.selected.push(id);
+      UI.Sound.play('lift', { pan: UI.panOf(el) });
+    }
     UI.buzz(8);
     this.renderHand(v);
     this.renderMe(v);
@@ -627,30 +591,21 @@
     this.renderStatus(v);
   };
 
-  BullTable.prototype.shake = function (el) {
-    if (!el) return;
-    el.classList.remove('shake');
-    void el.offsetWidth;
-    el.classList.add('shake');
-  };
-
-  /* A move. At this table the answer is immediate; at an online table it
-     comes back from the server a moment later, and further taps wait for it. */
-  BullTable.prototype.send = function (type, payload, then) {
-    if (this.sending) return;
-    var self = this;
-    this.sending = true;
-    var finish = function (res) { self.sending = false; if (then) then(res); };
-    var res = this.session.act(this.me, type, payload, finish);
-    if (!res || !res.pending) finish(res);
+  /* May this card be flicked onto the pile right now (with any you've picked)? */
+  BullTable.prototype.canFlick = function (id) {
+    var v = this.v;
+    if (!v || !v.canPlay || (v.openAt != null && this.session.now() < v.openAt)) return false;
+    return this.selected.indexOf(id) >= 0 || this.selected.length < Bull.maxPlay;
   };
 
   BullTable.prototype.play = function () {
     var v = this.v, self = this;
-    if (!v || !v.canPlay || !this.selected.length) return;
+    if (!v || !v.canPlay || !this.selected.length) return false;
     UI.Sound.unlock();
-    this.send('play', { cardIds: this.selected.slice() }, function (res) {
+    return this.send('play', { cardIds: this.selected.slice() }, function (res) {
       if (!res.ok) {
+        self.cards.back();
+        if (self.v) { self.renderHand(self.v); self.renderMe(self.v); }
         if (res.code !== 'wait') UI.toast(UI.esc(res.message));
         UI.Sound.play('nope');
         return;
@@ -681,31 +636,34 @@
   /* ---------- sounds and notices ---------- */
 
   BullTable.prototype.react = function (events, v) {
-    var me = this.me;
+    var me = this.me, self = this;
     events.forEach(function (e) {
       switch (e.type) {
-        case 'play':
-          UI.Sound.play(e.player === me ? 'play' : 'deal');
-          break;
         case 'bull':
-          if (e.challenger !== me) UI.Sound.play('bull');
-          setTimeout(function () { UI.Sound.play('flip'); }, 420);
-          if (e.accused === me || e.challenger === me) UI.buzz(e.taker === me ? 60 : 15);
+          if (e.challenger !== me) UI.Sound.play('bull', { pan: UI.panOf((self.seatEls[e.challenger] || {}).seat) });
+          UI.thump(self.el.center, 3);
+          for (var i = 0; i < e.cards.length; i++) self.after(230 + i * 150, function () { UI.Sound.play('flip'); });
+          self.after((self.turnWait || 0) + 90, function () {   // the stamp comes down
+            UI.Sound.play('stamp');
+            UI.thump(self.el.center, 4);
+            UI.Fx.puff(self.el.reveal.querySelector('.bl-stamp'), 12);
+            if (e.accused === me || e.challenger === me) UI.buzz(e.taker === me ? 60 : 15);
+          });
           break;
         case 'pickup':
-          setTimeout(function () { UI.Sound.play(e.player === me ? 'lose' : 'draw'); }, 120);
+          if (e.player === me) self.after(160, function () { UI.Sound.play('lose'); });
           break;
         case 'lastCall':
           UI.Sound.play('alert');
           break;
         case 'lieExposed':
-          setTimeout(function () { UI.Sound.play('flip'); }, 150);
+          self.after(150, function () { UI.Sound.play('flip'); });
           break;
         case 'timeout':
           if (e.player === me) { UI.toast('Time’s up. A card was played for you.'); UI.Sound.play('nope'); }
           break;
         case 'gameOver':
-          setTimeout(function () { UI.Sound.play(e.winners.indexOf(me) >= 0 ? 'victory' : 'lose'); }, 700);
+          self.after(700, function () { UI.Sound.play(e.winners.indexOf(me) >= 0 ? 'victory' : 'lose'); });
           break;
       }
     });
@@ -780,6 +738,8 @@
     };
   };
 
+  UI.signs = UI.signs || {};
+  UI.signs.bull = { blurb: 'Bluff your cards away, or call Bull' };   // for its sign on the home screen
   CT.UI.presenters = CT.UI.presenters || {};
   CT.UI.presenters.bull = BullTable;
 })(window.CT);

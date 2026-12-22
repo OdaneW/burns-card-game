@@ -19,7 +19,6 @@
   function esc(s) { return UI.esc(s); }
 
   UI.icon.share = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="M8.3 10.8l7.4-4.4M8.3 13.2l7.4 4.4"/></svg>';
-  UI.icon.people = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.4"/><path d="M2.8 20c.6-3.6 3.2-5.6 6.2-5.6s5.6 2 6.2 5.6"/><circle cx="17.2" cy="9" r="2.6"/><path d="M16.4 14.6c2.5.2 4.3 1.9 4.8 5"/></svg>';
 
   function newToken() {
     var bytes = new Uint8Array(18);
@@ -84,14 +83,13 @@
       '<button class="icon-btn" type="button" id="o-forget" aria-label="Forget this room">' + UI.icon.close + '</button></div>';
   };
 
-  /* The "Play with friends" tile, after the games. */
+  /* The "Play with friends" tile, under the games. */
   Online.prototype.tileHtml = function () {
     if (!this.available()) return '';
-    return '<article class="mode-tile online-tile">' +
+    return '<article class="home-tile online-tile">' +
       '<div class="online-top"><span class="online-icon">' + UI.icon.people + '</span>' +
-      '<h2>Play with friends</h2><span class="chip online-chip">Online</span></div>' +
-      '<p class="tag">Make a room, share the code, and everyone plays on their own phone. Computer players fill any empty seats.</p>' +
-      '<div class="mode-actions">' +
+      '<div><h2>Play with friends</h2><p class="tag">Make a room and share the code. Everyone plays on their own phone.</p></div></div>' +
+      '<div class="tile-actions">' +
         '<button class="btn btn-primary" type="button" data-online="create">Create a room</button>' +
         '<button class="btn btn-ghost" type="button" data-online="join">Join a room</button>' +
       '</div></article>';
@@ -609,6 +607,7 @@
         '<button class="btn btn-ghost" type="button" id="m-rules">How to play</button>' +
         '<button class="btn btn-ghost" type="button" id="m-log">Play-by-play</button>' +
         '<button class="btn btn-ghost" type="button" id="m-invite">Invite friends</button>' +
+        '<button class="btn btn-ghost" type="button" id="m-settings">Settings</button>' +
         '<button class="btn btn-ghost" type="button" id="m-leave">Leave room</button>' +
       '</div>', { label: 'Game menu' });
     app.wireClose(sheet);
@@ -618,6 +617,7 @@
     $('m-rules').addEventListener('click', function () { app.openRules(app.session.mode.id, app.session.state.options); });
     $('m-log').addEventListener('click', function () { app.openLog(); });
     $('m-invite').addEventListener('click', function () { self.share(); });
+    $('m-settings').addEventListener('click', function () { app.openSettings(); });
     $('m-leave').addEventListener('click', function () { app.closeSheet(true); self.confirmLeave(); });
   };
 

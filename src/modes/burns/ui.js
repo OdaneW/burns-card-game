@@ -12,6 +12,7 @@
   var RING = 295.3;          // circumference of the countdown ring
   var SHOW_SECS_AT = 10000;  // show the seconds when this little time is left
   var SUIT_ARM_MS = 800;     // Real Burns: after Stop, the suit buttons wake up this much later
+  var TURN_GAP = 130;        // a set is turned over one card after another, this far apart
 
   function sortHand(hand) {
     return hand.slice().sort(function (a, b) {
@@ -22,21 +23,6 @@
   function list(names) {
     if (names.length <= 1) return names.join('');
     return names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
-  }
-
-  function makeFlip() {
-    var flip = document.createElement('div');
-    flip.className = 'flip';
-    flip.dataset.up = '0';
-    var inner = document.createElement('div');
-    inner.className = 'flip-in';
-    var back = UI.makeCard(null);
-    var front = UI.makeCard(null);
-    front.classList.add('front');
-    inner.appendChild(back);
-    inner.appendChild(front);
-    flip.appendChild(inner);
-    return { flip: flip, inner: inner, front: front };
   }
 
   function BurnsTable(app, session, me, opts) {
@@ -60,19 +46,18 @@
     this.build();
     var self = this;
     this.unsub = session.on(function () { self.update(); });
-    this.onResize = function () { if (self.v) self.layoutHand(sortHand(self.v.hand)); };
+    this.onResize = function () { if (self.v) self.cards.layout(sortHand(self.v.hand)); };
     window.addEventListener('resize', this.onResize);
     this.update();
   }
+  UI.tableMotion(BurnsTable.prototype);   // hide, unhide, run, after, send, shake…
 
   BurnsTable.prototype.destroy = function () {
     if (this.unsub) this.unsub();
     window.removeEventListener('resize', this.onResize);
-    clearTimeout(this.overTimer);
+    this.stopMotion();
     this.root.innerHTML = '';
     this.root.classList.remove('pen-on');   // the penalty round's layout mustn't outlive this table
-    var fx = document.getElementById('fx');
-    if (fx) fx.innerHTML = '';   // cards still in flight belonged to this table
   };
 
   BurnsTable.prototype.name = function (pid, cap) {
@@ -106,7 +91,7 @@
       '<div class="rail-zone">' +
         '<div class="rail">' +
           '<button class="deck" id="t-deck" type="button" aria-label="Deck">' +
-            '<span class="deck-stack"><span class="card back"></span><span class="card back"></span><span class="card back"></span></span>' +
+            '<span class="pack deck-stack"><span class="card back"></span></span>' +
             '<svg class="cool" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="16"/></svg>' +
             '<span class="deck-count" id="t-deckcount"></span>' +
           '</button>' +
@@ -117,7 +102,7 @@
             '<span class="lead-label" id="t-leadlabel"></span>' +
           '</div>' +
           '<div class="aside" id="t-aside">' +
-            '<span class="aside-stack"><span class="card back"></span><span class="card back"></span></span>' +
+            '<span class="pack aside-stack"><span class="card back"></span><span class="card back"></span></span>' +
             '<span class="aside-count" id="t-asidecount"></span>' +
           '</div>' +
         '</div>' +
@@ -128,7 +113,7 @@
         '<header class="pen-head"><p class="pen-eyebrow">Real Burns · penalty round</p>' +
           '<h2 class="pen-title" id="pen-title"></h2><p class="pen-who" id="pen-who"></p></header>' +
         '<div class="pen-stage">' +
-          '<div class="pen-deck" id="pen-deck" aria-hidden="true"><span class="card back"></span><span class="card back"></span><span class="card back"></span></div>' +
+          '<div class="pack pen-deck" id="pen-deck" aria-hidden="true"><span class="card back"></span><span class="card back"></span><span class="card back"></span></div>' +
           '<span class="pen-suit" id="pen-suit" hidden></span>' +
           '<div class="pen-row" id="pen-row"></div>' +
         '</div>' +
@@ -141,7 +126,7 @@
         '<p class="pen-timer" id="pen-timer"></p>' +
         '<ol class="pen-done" id="pen-done"></ol>' +
       '</section>' +
-      '<div class="me" id="t-me">' +
+      '<div class="me" id="t-me" data-toast>' +
         '<div class="me-info"><span class="me-name">You' + UI.icon.flame + '</span><span class="me-count" id="t-mycount"></span></div>' +
         '<div class="slot" id="slot-' + me + '"></div>' +
         '<div class="me-action"><button class="btn btn-primary btn-play" id="t-play" type="button" hidden></button></div>' +
@@ -177,6 +162,7 @@
       music: this.root.querySelector('#t-music'),
       sound: this.root.querySelector('#t-sound'),
       deck: this.root.querySelector('#t-deck'),
+      deckPack: this.root.querySelector('#t-deck .deck-stack'),
       deckTop: this.root.querySelector('#t-deck .deck-stack .card:last-child'),
       deckCount: this.root.querySelector('#t-deckcount'),
       lead: this.root.querySelector('#t-lead'),
@@ -219,15 +205,17 @@
     this.pen.act.addEventListener('keydown', function (e) {
       if ((e.key === 'Enter' || e.key === ' ') && e.target.id === 'pen-stop') { e.preventDefault(); self.penaltyMove('stop', {}); }
     });
-    this.renderAudio();
+    this.app.paintAudio();
 
     // input
     this.root.querySelector('#t-menu').addEventListener('click', function () { self.app.openMenu(); });
-    this.el.music.addEventListener('click', function () { self.app.toggleMusic(); self.renderAudio(); });
-    this.el.sound.addEventListener('click', function () { self.app.toggleSound(); self.renderAudio(); });
-    this.el.hand.addEventListener('click', function (e) {
-      var btn = e.target.closest('.hcard');
-      if (btn) self.tapCard(btn.dataset.id, btn);
+    this.el.music.addEventListener('click', function () { self.app.toggleMusic(); });
+    this.el.sound.addEventListener('click', function () { self.app.toggleSound(); });
+    this.cards = new UI.Hand({
+      wrap: this.el.handWrap, hand: this.el.hand, els: this.handEls, gap: 6, minStep: true,
+      flick: function (id) { var v = self.v; return !!v && (v.canLead || v.canFollow) && v.playable.indexOf(id) >= 0; },
+      play: function (id) { self.cards.flickKnown(); return self.play(id); },
+      tap: function (id, el) { self.tapCard(id, el); }
     });
     this.el.play.addEventListener('click', function () { if (self.selected) self.play(self.selected); });
     this.el.deck.addEventListener('pointerdown', function (e) { e.preventDefault(); self.tapDeck(); });
@@ -240,16 +228,6 @@
     });
   };
 
-  BurnsTable.prototype.renderAudio = function () {
-    var m = UI.Music.on, s = UI.Sound.on;
-    this.el.music.innerHTML = m ? UI.icon.musicOn : UI.icon.musicOff;
-    this.el.music.setAttribute('aria-label', m ? 'Music on. Tap to turn it off.' : 'Music off. Tap to turn it on.');
-    this.el.music.classList.toggle('off', !m);
-    this.el.sound.innerHTML = s ? UI.icon.soundOn : UI.icon.soundOff;
-    this.el.sound.setAttribute('aria-label', s ? 'Sound effects on. Tap to mute.' : 'Sound effects off. Tap to turn on.');
-    this.el.sound.classList.toggle('off', !s);
-  };
-
   /* ---------- update cycle ---------- */
 
   BurnsTable.prototype.update = function () {
@@ -259,9 +237,14 @@
     this.v = v;
     var pre = (events.length && prev && !this.quiet) ? this.capture(prev) : null;
     var plan = (!this.quiet && events.length) ? this.plan(events, pre, v) : { flights: [], intoSlots: false };
+    this.suspense(events, v, plan);
     this.render(v, plan);
     if (plan.flights.length) this.run(plan);
     if (!this.quiet) this.react(events, v);
+    // it's your move now (and wasn't a moment ago)
+    if (prev && !this.quiet && this.myTurn(v) && !v.canTake && !this.myTurn(prev)) {
+      this.after(v.canLead ? 500 : 340, function () { UI.Sound.play('turn'); UI.buzz(12); });
+    }
     var self = this;
     events.forEach(function (e) { self.logEvent(e, v); });
     if (events.some(function (e) { return e.type === 'out'; })) this.renderStatus(v);   // "… is out and safe!"
@@ -274,14 +257,31 @@
       this.overShown = true;
       var wait = v.winReason === 'flush' ? 1700 : 2400;
       if (!events.length) wait = 200;
-      this.overTimer = setTimeout(function () { self.app.showResult(self.v); }, wait);
+      this.after(wait, function () { self.app.showResult(self.v); });
     }
+  };
+
+  /* A set is turned over one card at a time. Who won it (the label, the line
+     underneath, the glow) comes once the last card is up. */
+  BurnsTable.prototype.suspense = function (events, v, plan) {
+    var revealed = events.some(function (e) { return e.type === 'reveal'; });
+    if (!revealed) {
+      this.turnWait = 0;
+      if (v.phase !== 'reveal') this.root.classList.remove('turning');
+      return;
+    }
+    var me = this.mine(v), n = 0, self = this;
+    v.table.forEach(function (e) { if (e.owner && e.card && e.owner !== self.me && !(e.via === 'lead' && v.options.leadCard === 'faceUp')) n++; });
+    var wait = !n || this.quiet || UI.reducedMotion || (me && me.out) ? 0 : (plan.intoSlots ? 400 : 60) + (n - 1) * TURN_GAP + 440;
+    this.turnWait = wait;
+    this.root.style.setProperty('--wait', wait + 'ms');
+    if (wait) UI.again(this.root, 'turning'); else this.root.classList.remove('turning');
   };
 
   /* Where cards are on screen right now (before the DOM changes). */
   BurnsTable.prototype.capture = function (prev) {
     var pre = { hand: {}, table: [] };
-    for (var id in this.handEls) pre.hand[id] = this.handEls[id].getBoundingClientRect();
+    for (var id in this.handEls) pre.hand[id] = this.cards.placeOf(id);   // under your finger, if you flicked it
     var self = this;
     prev.table.forEach(function (e) {
       if (!e.card) return;
@@ -291,7 +291,7 @@
         var st = self.slotState[e.owner];
         if (st && st.flip) el = st.flip;
       }
-      if (el) pre.table.push({ card: e.card, rect: el.getBoundingClientRect(), gone: e.gone });
+      if (el) pre.table.push({ card: e.card, rect: UI.place(el), gone: e.gone });
     });
     return pre;
   };
@@ -323,39 +323,39 @@
             k++;
             if (pid === me && e.mine) {
               var c = e.mine.hand[r];
-              add({ from: 'deck', to: 'h:' + c.id, card: c, delay: delay, duration: 340, hide: 'h:' + c.id, sound: 'deal' });
+              add({ from: 'deck', to: 'h:' + c.id, card: c, turn: true, delay: delay, duration: 400, hide: 'h:' + c.id, sound: 'deal' });
             } else {
-              add({ from: 'deck', to: 'seat:' + pid, card: null, delay: delay, duration: 320, sound: 'deal' });
+              add({ from: 'deck', to: 'seat:' + pid, card: null, delay: delay, duration: 340, sound: 'deal' });
             }
           });
         }
         self.dealDoneAt = performance.now() + 120 + k * 70 + 340;
       } else if (e.type === 'setStart' && pre) {
         pre.table.forEach(function (t, i) {
-          if (!t.gone) add({ fromRect: t.rect, to: 'aside', card: t.card, delay: i * 45, duration: 420 });
+          if (!t.gone) add({ fromRect: t.rect, to: 'aside', card: t.card, turn: 'down', delay: i * 45, duration: 460, sound: i ? null : 'draw' });
         });
       } else if (e.type === 'lead' || e.type === 'commit') {
         if (e.player === me && e.mine) {
           // a card drawn in this same batch (time ran out) starts from the deck
           var r1 = pre && pre.hand[e.mine.card.id];
-          if (r1) add({ fromRect: r1, to: 'slot:' + me, card: e.mine.card, duration: 300, hide: 'slot:' + me });
-          else add({ from: 'deck', to: 'slot:' + me, card: e.mine.card, duration: 360, delay: (drawsBy[me] || 0) * 90, hide: 'slot:' + me });
+          if (r1) add({ fromRect: r1, to: 'slot:' + me, card: e.mine.card, duration: 330, hide: 'slot:' + me, sound: 'play', land: 'land' });
+          else add({ from: 'deck', to: 'slot:' + me, card: e.mine.card, turn: true, duration: 400, delay: (drawsBy[me] || 0) * 90, hide: 'slot:' + me, sound: 'draw', land: 'land' });
         } else {
-          add({ from: 'seat:' + e.player, to: 'slot:' + e.player, card: e.card || null, duration: 340, delay: (drawsBy[e.player] || 0) * 90, hide: 'slot:' + e.player });
+          add({ from: 'seat:' + e.player, to: 'slot:' + e.player, card: e.card || null, duration: 380, delay: (drawsBy[e.player] || 0) * 90, hide: 'slot:' + e.player, sound: 'play', land: 'land' });
         }
       } else if (e.type === 'draw') {
         var n = drawsBy[e.player] = (drawsBy[e.player] || 0) + 1;
         var delay = (n - 1) * 90;
         if (e.player === me && e.mine) {
-          add({ from: 'deck', to: 'h:' + e.mine.card.id, card: e.mine.card, duration: 330, delay: delay, hide: 'h:' + e.mine.card.id });
+          add({ from: 'deck', to: 'h:' + e.mine.card.id, card: e.mine.card, turn: true, duration: 420, delay: delay, hide: 'h:' + e.mine.card.id, sound: 'draw' });
         } else {
-          add({ from: 'deck', to: 'seat:' + e.player, card: null, duration: 300, delay: delay });
+          add({ from: 'deck', to: 'seat:' + e.player, card: null, duration: 340, delay: delay, sound: 'draw' });
         }
       } else if (e.type === 'take') {
         var src = preTable(e.card.id);
         var fromRect = src ? src.rect : null;
-        if (e.player === me) add({ fromRect: fromRect, to: 'h:' + e.card.id, card: e.card, duration: 380, hide: 'h:' + e.card.id });
-        else add({ fromRect: fromRect, to: 'seat:' + e.player, card: e.card, duration: 380 });
+        if (e.player === me) add({ fromRect: fromRect, to: 'h:' + e.card.id, card: e.card, duration: 400, hide: 'h:' + e.card.id, sound: 'draw' });
+        else add({ fromRect: fromRect, to: 'seat:' + e.player, card: e.card, duration: 400, sound: 'draw' });
       }
     });
     return { flights: flights, intoSlots: intoSlots };
@@ -376,24 +376,9 @@
     return null;
   };
 
-  BurnsTable.prototype.run = function (plan) {
-    var self = this;
-    plan.flights.forEach(function (f) {
-      var from = f.fromRect ? null : (f.from.indexOf('seat:') === 0 ? (self.seatEls[f.from.slice(5)] || {}).avatar : self.target(f.from));
-      var to = self.target(f.to);
-      if (f.sound) setTimeout(function () { UI.Sound.play(f.sound); }, f.delay || 0);
-      UI.fly({ from: from, fromRect: f.fromRect, to: to, card: f.card, delay: f.delay, duration: f.duration })
-        .then(function () { if (f.hide) self.unhide(f.hide); });
-    });
-  };
-
-  BurnsTable.prototype.hide = function (key) { this.hidden[key] = (this.hidden[key] || 0) + 1; };
-  BurnsTable.prototype.unhide = function (key) {
-    this.hidden[key] = Math.max(0, (this.hidden[key] || 0) - 1);
-    if (this.hidden[key]) return;
-    delete this.hidden[key];
-    var el = this.target(key);
-    if (el) el.style.visibility = '';
+  /* Cards leave from a player, but land on the little card beside them. */
+  BurnsTable.prototype.origin = function (key) {
+    return key.indexOf('seat:') === 0 ? (this.seatEls[key.slice(5)] || {}).avatar : this.target(key);
   };
 
   /* ---------- rendering ---------- */
@@ -500,7 +485,7 @@
       var key = v.setNo + '|' + entry.owner + '|' + entry.via;
       if (st.key !== key) {
         if (st.flip && st.flip.parentNode) st.flip.parentNode.removeChild(st.flip);
-        var f = makeFlip();
+        var f = UI.makeFlip();
         st.flip = f.flip; st.inner = f.inner; st.front = f.front; st.key = key; st.up = false;
         slotEl.appendChild(st.flip);
       }
@@ -510,9 +495,12 @@
       if (wantUp !== st.up) {
         var isReveal = wantUp && v.revealed && entry.owner !== this.me && !(entry.via === 'lead' && v.options.leadCard === 'faceUp');
         if (isReveal && !this.quiet) {
+          var wait = (plan.intoSlots ? 400 : 60) + order * TURN_GAP;
+          st.flip.style.setProperty('--turn-delay', wait + 'ms');
           st.flip.classList.remove('no-anim');
-          void st.flip.offsetWidth;
-          st.inner.style.transitionDelay = ((plan.intoSlots ? 380 : 40) + order * 90) + 'ms';
+          UI.again(st.flip, 'turning');
+          st.inner.style.transitionDelay = wait + 'ms';
+          this.after(wait, function () { UI.Sound.play('flip', { pan: UI.panOf(slotEl) }); });
           flipped = true;
         } else {
           st.flip.classList.add('no-anim');
@@ -561,10 +549,11 @@
     deck.classList.toggle('can-draw', !!v.mustDraw);
     deck.classList.toggle('may-draw', !!v.mayDraw);
     deck.classList.toggle('empty', v.deckCount === 0);
+    UI.setPack(this.el.deckPack, v.deckCount);
     this.el.deckCount.textContent = v.deckCount === 0 ? 'empty' : v.deckCount + ' left';
     deck.setAttribute('aria-label', v.canDraw ? 'Deck, ' + v.deckCount + ' cards. Tap to draw.' : 'Deck, ' + v.deckCount + ' cards');
 
-    this.el.aside.classList.toggle('empty', v.discard.length === 0);
+    UI.setPack(this.el.asideTop, v.discard.length);
     this.el.asideCount.textContent = v.discard.length + ' aside';
 
     // middle of the rail: starter card, suit to follow, or who leads
@@ -608,7 +597,7 @@
         content.innerHTML = '';
         var wrap = document.createElement('div');
         wrap.className = 'starter-card';
-        var f = makeFlip();
+        var f = UI.makeFlip();
         f.flip.classList.add('no-anim');
         UI.setCard(f.front, card);
         wrap.appendChild(f.flip);
@@ -618,7 +607,7 @@
           var wait = Math.max(0, (this.dealDoneAt || performance.now()) - performance.now());
           wrap.classList.add('deal-in');
           wrap.style.animationDelay = Math.max(0, wait - 350) + 'ms';
-          setTimeout(function () { f.flip.classList.remove('no-anim'); f.flip.dataset.up = '1'; UI.Sound.play('flip'); }, wait + 60);
+          this.after(wait + 60, function () { f.flip.classList.remove('no-anim'); UI.again(f.flip, 'turning'); f.flip.dataset.up = '1'; UI.Sound.play('flip'); });
         } else {
           f.flip.dataset.up = '1';
           void f.flip.offsetWidth;
@@ -781,9 +770,8 @@
     var have = el.row.children.length;
     P.drawn.forEach(function (c, i) {
       if (i < have) return;
-      var card = UI.makeCard(c);
+      var card = UI.turnUp(c, self.quiet ? null : 0);
       if (c.suit === P.suit) card.classList.add('match');
-      if (self.quiet) card.style.animation = 'none';
       el.row.appendChild(card);
     });
     el.row.classList.toggle('many', P.drawn.length > 6);
@@ -949,38 +937,13 @@
     for (var id in this.handEls) {
       if (!keep[id]) { this.handEls[id].parentNode.removeChild(this.handEls[id]); delete this.handEls[id]; }
     }
-    this.layoutHand(cards);
+    this.cards.layout(cards);
 
     // bring the first playable card into view when it becomes playable on a long hand
     var firstPlayable = cards.filter(function (c) { return playable[c.id]; })[0];
     var turnKey = needAct && firstPlayable ? v.setNo + v.phase + firstPlayable.id : null;
-    if (turnKey && turnKey !== this.turnKey) {
-      var wrap = this.el.handWrap;
-      if (wrap.scrollWidth > wrap.clientWidth) {
-        var left = parseFloat(this.handEls[firstPlayable.id].style.left) || 0;
-        wrap.scrollTo({ left: Math.max(0, left - 24), behavior: 'smooth' });
-      }
-    }
+    if (turnKey && turnKey !== this.turnKey) this.cards.show(firstPlayable.id);
     this.turnKey = turnKey;
-  };
-
-  BurnsTable.prototype.layoutHand = function (cards) {
-    var wrap = this.el.handWrap;
-    var cs = getComputedStyle(wrap);
-    var W = wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    var cw = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hcw')) || 58;
-    var n = cards.length;
-    var step = n > 1 ? Math.min(cw + 6, (W - cw) / (n - 1)) : 0;
-    var minStep = Math.max(18, cw * 0.4);
-    if (n > 1 && step < minStep) step = minStep;
-    var total = n ? (n - 1) * step + cw : 0;
-    var offset = total < W ? (W - total) / 2 : 0;
-    this.el.hand.style.width = Math.max(total, W) + 'px';
-    var self = this;
-    cards.forEach(function (c, i) {
-      var el = self.handEls[c.id];
-      if (el) el.style.left = (offset + i * step) + 'px';
-    });
   };
 
   /* Called ~20×/s by the app loop for the countdown ring and seconds. */
@@ -1029,8 +992,9 @@
         UI.Sound.play('nope');
         return;
       }
-      if (this.selected === id) { this.play(id); return; }
+      if (this.selected === id) { if (this.play(id) && !this.app.tutorial) this.cards.tipAfterTap(); return; }
       this.selected = id;
+      UI.Sound.play('lift', { pan: UI.panOf(el) });
       UI.buzz(8);
       this.renderHand(v);
       this.renderMe(v, { intoSlots: false });
@@ -1044,30 +1008,12 @@
     if (v.canTake) { UI.toast('Tap a glowing card on the table to take it.'); return; }
   };
 
-  BurnsTable.prototype.shake = function (el) {
-    if (!el) return;
-    el.classList.remove('shake');
-    void el.offsetWidth;
-    el.classList.add('shake');
-  };
-
-  /* A move. At this table the answer is immediate; at an online table it
-     comes back from the server a moment later, and further taps wait for it. */
-  BurnsTable.prototype.send = function (type, payload, then) {
-    if (this.sending) return;
-    var self = this;
-    this.sending = true;
-    var finish = function (res) { self.sending = false; then(res); };
-    var res = this.session.act(this.me, type, payload, finish);
-    if (!res || !res.pending) finish(res);
-  };
-
   BurnsTable.prototype.play = function (id) {
     var v = this.v, self = this;
-    this.send(v.canLead ? 'lead' : 'follow', { cardId: id }, function (res) {
-      if (!res.ok) { UI.toast(UI.esc(res.message)); UI.Sound.play('nope'); return; }
+    UI.toastHide();   // “Found a heart…” has done its job
+    return this.send(v.canLead ? 'lead' : 'follow', { cardId: id }, function (res) {
+      if (!res.ok) { self.cards.back(); UI.toast(UI.esc(res.message)); UI.Sound.play('nope'); return; }
       self.selected = null;
-      UI.Sound.play('play');
       UI.buzz(10);
     });
   };
@@ -1091,14 +1037,11 @@
         deck.style.setProperty('--cool', cd + 'ms');
         deck.classList.add('cooling');
         clearTimeout(self.coolTimer);
-        self.coolTimer = setTimeout(function () { deck.classList.remove('cooling'); }, cd);
-        UI.Sound.play('draw');
+        self.coolTimer = self.after(cd, function () { deck.classList.remove('cooling'); });
         UI.buzz(8);
         if (res.matched) UI.toast('Found ' + UI.cardText(res.card) + '. Play it, or keep drawing.', 2400);
       } else if (res.code === 'cooldown') {
-        deck.classList.remove('wiggle');
-        void deck.offsetWidth;
-        deck.classList.add('wiggle');
+        UI.again(deck, 'wiggle');
       } else {
         UI.toast(UI.esc(res.message));
       }
@@ -1110,7 +1053,6 @@
     if (!v || !v.canTake) return;
     this.send('take', { cardId: cardId }, function (res) {
       if (!res.ok) { UI.toast(UI.esc(res.message)); UI.Sound.play('nope'); return; }
-      UI.Sound.play('draw');
       UI.buzz(10);
     });
   };
@@ -1118,21 +1060,18 @@
   /* ---------- sounds and notices for things other players did ---------- */
 
   BurnsTable.prototype.react = function (events, v) {
-    var me = this.me;
+    var me = this.me, self = this;
+    var pen = this.pen;
     events.forEach(function (e) {
       switch (e.type) {
-        case 'lead':
-        case 'commit':
-          if (e.player !== me) UI.Sound.play('play');
-          break;
-        case 'draw':
-          if (e.player !== me || e.auto) UI.Sound.play('draw');
-          break;
-        case 'reveal':
-          setTimeout(function () { UI.Sound.play('flip'); }, 420);
-          break;
         case 'setWon':
-          if (e.player === me && v.phase !== 'over') setTimeout(function () { UI.Sound.play('win'); }, 700);
+          // once the last card is up, the best one catches fire
+          self.after((self.turnWait || 0) + 120, function () {
+            var st = self.slotState[e.player];
+            UI.Sound.play('burn', { pan: UI.panOf(st && st.flip) });
+            if (st && st.flip) UI.Fx.embers(st.flip);
+          });
+          if (e.player === me && v.phase !== 'over') self.after((self.turnWait || 0) + 260, function () { UI.Sound.play('win'); });
           break;
         case 'deckEmpty':
           UI.toast('The deck is empty.');
@@ -1150,28 +1089,30 @@
           if (e.takers.indexOf(me) >= 0) UI.Sound.play('alert');
           break;
         case 'take':
-          if (e.player !== me) UI.Sound.play('draw');
           if (e.player === me && e.auto) UI.toast('Time’s up. You picked up ' + UI.cardText(e.card) + '.');
           break;
         case 'gameOver':
           var iWon = e.winners.indexOf(me) >= 0;
-          setTimeout(function () { UI.Sound.play(iWon ? 'victory' : 'lose'); }, e.reason === 'flush' ? 1200 : 1500);
+          self.after(e.reason === 'flush' ? 1200 : 1500, function () { UI.Sound.play(iWon ? 'victory' : 'lose'); });
           break;
         // Real Burns
         case 'out':
-          if (e.players.indexOf(me) >= 0) setTimeout(function () { UI.Sound.play('win'); }, e.flush ? 1200 : 700);
+          if (e.players.indexOf(me) >= 0) self.after(e.flush ? 1200 : (self.turnWait || 0) + 260, function () { UI.Sound.play('win'); });
           break;
         case 'loser':
-          setTimeout(function () { UI.Sound.play(e.player === me ? 'lose' : 'alert'); }, 600);
-          if (e.player === me) UI.buzz(80);
+          self.after((self.turnWait || 0) + 300, function () { UI.Sound.play(e.player === me ? 'lose' : 'alert'); if (e.player === me) UI.buzz(80); });
           break;
         case 'penaltyStop':
           UI.Sound.play('thud');
+          UI.thump(pen.deck);
           break;
         case 'penaltyCard':
-          if (e.match) UI.Sound.play(e.n === 1 ? 'victory' : 'flip');
-          else UI.Sound.play(UI.isRed(e.card.suit) ? 'slapHard' : 'slapSoft');
-          if (!e.match && v.loser === me) UI.buzz(UI.isRed(e.card.suit) ? 40 : 15);
+          if (e.match) { UI.Sound.play(e.n === 1 ? 'victory' : 'turn'); break; }
+          var hard = UI.isRed(e.card.suit), card = pen.row.lastElementChild;
+          UI.Sound.play(hard ? 'slapHard' : 'slapSoft', { pan: UI.panOf(card) });
+          UI.thump(pen.root, hard ? 4 : 2);
+          UI.Fx.puff(card, hard ? 16 : 7);
+          if (v.loser === me) UI.buzz(hard ? 40 : 15);
           break;
       }
     });
@@ -1359,6 +1300,8 @@
     };
   };
 
+  UI.signs = UI.signs || {};
+  UI.signs.burns = { blurb: 'Follow the suit, empty your hand first' };   // for its sign on the home screen
   CT.UI.presenters = CT.UI.presenters || {};
   CT.UI.presenters.burns = BurnsTable;
 })(window.CT);

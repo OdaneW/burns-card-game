@@ -1,6 +1,7 @@
 /* ==========================================================================
    UI KIT — shared by every mode's table: card elements, suit icons,
-   flying-card animation, sound, toasts and per-device storage.
+   toasts and per-device storage. Movement (cards in flight, screens, sparks)
+   is in motion.js, the cards you hold in hand.js, and the sounds in sound.js.
    ========================================================================== */
 (function (CT) {
   'use strict';
@@ -34,7 +35,7 @@
     var r = card.rank;
     var idx = '<b' + (r === '10' ? ' class="ten"' : '') + '>' + r + '</b>' + UI.suitSvg(card.suit);
     var center;
-    if (r === 'J' || r === 'Q' || r === 'K') center = '<span class="face">' + r + '</span>';
+    if (r === 'J' || r === 'Q' || r === 'K') center = '<span class="court"><svg viewBox="0 0 84 180" aria-hidden="true"><use href="#court-' + r + '"/></svg></span>';
     else center = '<span class="pip' + (r === 'A' ? ' ace' : '') + '">' + UI.suitSvg(card.suit) + '</span>';
     return '<span class="ci">' + idx + '</span>' + center + '<span class="ci ci-b">' + idx + '</span>';
   };
@@ -63,50 +64,52 @@
     return el;
   };
 
-  UI.reducedMotion = (function () {
-    try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; }
-  })();
-
-  /**
-   * Fly a card from one place to another.
-   * from: element or DOMRect; to: element. Resolves when it lands.
-   */
-  UI.fly = function (opts) {
-    return new Promise(function (resolve) {
-      var a = opts.fromRect || (opts.from && opts.from.getBoundingClientRect && opts.from.getBoundingClientRect());
-      var b = opts.to && opts.to.getBoundingClientRect && opts.to.getBoundingClientRect();
-      var layer = document.getElementById('fx');
-      if (!a || !b || !a.width || !b.width || !layer || UI.reducedMotion || document.hidden) { resolve(); return; }
-      var g = UI.makeCard(opts.card || null);
-      g.classList.add('ghost');
-      // Draw the ghost at the larger of the two sizes and only ever scale it down,
-      // so the card-back pattern and shadow never get blown up.
-      var base = Math.max(a.width, b.width);
-      g.style.setProperty('--cw', base + 'px');
-      var bh = base * 1.4;
-      g.style.left = (b.left + b.width / 2 - base / 2) + 'px';
-      g.style.top = (b.top + b.height / 2 - bh / 2) + 'px';
-      var dx = (a.left + a.width / 2) - (b.left + b.width / 2);
-      var dy = (a.top + a.height / 2) - (b.top + b.height / 2);
-      layer.appendChild(g);
-      var spin = opts.spin || 0;
-      var anim = g.animate([
-        { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + (a.width / base) + ') rotate(' + spin + 'deg)' },
-        { transform: 'translate(0,0) scale(' + (b.width / base) + ') rotate(0deg)' }
-      ], { duration: opts.duration || 360, delay: opts.delay || 0, easing: 'cubic-bezier(.22,.8,.26,1)', fill: 'both' });
-      var done = function () { if (g.parentNode) g.parentNode.removeChild(g); resolve(); };
-      anim.onfinish = done;
-      anim.oncancel = done;
-    });
+  /** A card with both its sides, to turn over: put a card on .front, then set data-up on .flip. */
+  UI.makeFlip = function () {
+    var flip = document.createElement('div'), inner = document.createElement('div');
+    flip.className = 'flip';
+    flip.dataset.up = '0';
+    inner.className = 'flip-in';
+    var front = UI.makeCard(null);
+    front.classList.add('front');
+    inner.appendChild(UI.makeCard(null));
+    inner.appendChild(front);
+    flip.appendChild(inner);
+    return { flip: flip, inner: inner, front: front };
+  };
+  /** A card that turns itself over where it lies, after so many ms (null: it's face up already). */
+  UI.turnUp = function (card, ms) {
+    var f = UI.makeFlip();
+    f.flip.classList.add('turns-up');
+    if (ms == null) f.flip.classList.add('is-up');
+    else f.flip.style.setProperty('--at', ms + 'ms');
+    UI.setCard(f.front, card);
+    return f.flip;
   };
 
   /* ---------- toast ---------- */
   var toastTimer = null;
+  /* At a table it sits on the felt just above the element marked data-toast (your row,
+     or the line that says what's happening), so it never covers a card or a button; and
+     clear of the tutorial's note, if one's up. */
+  function placeToast(el) {
+    var mark = document.querySelector('#screen-table:not([hidden]) [data-toast]'), r = mark && mark.getBoundingClientRect();
+    var ok = r && r.width && document.getElementById('overlay').hidden;
+    el.style.left = ok ? (r.left + r.width / 2) + 'px' : '';
+    el.style.maxWidth = ok ? Math.round(Math.min(330, r.width - 24)) + 'px' : '';
+    el.style.bottom = '';
+    if (!ok || (window.innerWidth > window.innerHeight && window.innerHeight <= 560)) return;   // (a phone on its side: over your hand's column)
+    var bottom = r.top - 12, tall = el.offsetHeight;
+    var note = document.querySelector('.coach-bubble'), n = note && note.getBoundingClientRect();
+    if (n && n.height && bottom > n.top - 6 && bottom - tall < n.bottom + 6) bottom = n.top > tall + 20 ? n.top - 12 : n.bottom + tall + 14;
+    el.style.bottom = Math.round(window.innerHeight - bottom) + 'px';
+  }
   UI.toast = function (html, ms) {
     var el = document.getElementById('toast');
     if (!el) return;
     el.innerHTML = html;
-    el.classList.add('show');
+    placeToast(el);
+    UI.again(el, 'show');
     clearTimeout(toastTimer);
     // up for at least as long as it takes to read; longer messages stay longer
     var read = 1200 + 55 * (el.textContent || '').length;
@@ -132,117 +135,16 @@
     }
   };
 
-  /* ---------- sound: tiny synthesised effects, no files ---------- */
-  var Sound = UI.Sound = {
-    ctx: null,
-    on: true,
-    noiseBuf: null,
-    unlock: function () {
-      if (!this.ctx) {
-        try {
-          var AC = window.AudioContext || window.webkitAudioContext;
-          if (AC) this.ctx = new AC();
-        } catch (e) { this.ctx = null; }
-      }
-      if (this.ctx && this.ctx.state === 'suspended') { try { this.ctx.resume(); } catch (e) { /* ignore */ } }
-    },
-    ready: function () { return this.on && this.ctx && this.ctx.state === 'running'; },
-    noise: function (dur, freq, gain, when) {
-      var c = this.ctx;
-      if (!this.noiseBuf) {
-        this.noiseBuf = c.createBuffer(1, c.sampleRate * 0.5, c.sampleRate);
-        var d = this.noiseBuf.getChannelData(0);
-        for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-      }
-      var src = c.createBufferSource();
-      src.buffer = this.noiseBuf;
-      var f = c.createBiquadFilter();
-      f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 1.4;
-      var g = c.createGain();
-      var t = c.currentTime + (when || 0);
-      g.gain.setValueAtTime(gain, t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      src.connect(f); f.connect(g); g.connect(this.out());
-      src.start(t, Math.random() * 0.3, dur + 0.02);
-    },
-    /* Effects share a gentle top-end roll-off, so nothing is piercing. */
-    out: function () {
-      var c = this.ctx;
-      if (!this.bus || this.bus.context !== c) {
-        var lp = c.createBiquadFilter();
-        lp.type = 'lowpass'; lp.frequency.value = 5500; lp.Q.value = 0.5;
-        lp.connect(c.destination);
-        this.bus = lp;
-      }
-      return this.bus;
-    },
-    tone: function (freq, dur, gain, type, when) {
-      var c = this.ctx;
-      var o = c.createOscillator();
-      var g = c.createGain();
-      var t = c.currentTime + (when || 0);
-      o.type = type || 'sine';
-      o.frequency.setValueAtTime(freq, t);
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(gain, t + 0.012);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      o.connect(g); g.connect(this.out());
-      o.start(t); o.stop(t + dur + 0.03);
-    },
-    /* A tone that glides from one pitch to another. */
-    slide: function (from, to, dur, gain, type, when) {
-      var c = this.ctx;
-      var o = c.createOscillator();
-      var g = c.createGain();
-      var t = c.currentTime + (when || 0);
-      o.type = type || 'triangle';
-      o.frequency.setValueAtTime(from, t);
-      o.frequency.exponentialRampToValueAtTime(to, t + dur);
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(gain, t + 0.03);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      o.connect(g); g.connect(this.out());
-      o.start(t); o.stop(t + dur + 0.03);
-    },
-    play: function (name) {
-      if (!this.ready()) return;
-      try {
-        switch (name) {
-          case 'deal': this.noise(0.05, 2000, 0.2); break;
-          case 'draw': this.noise(0.06, 1700, 0.26); break;
-          case 'play': this.noise(0.07, 1100, 0.3); this.tone(180, 0.08, 0.08, 'sine'); break;
-          case 'flip': this.noise(0.04, 2300, 0.17); this.noise(0.04, 2000, 0.13, 0.05); break;
-          case 'win': this.tone(523, 0.14, 0.12, 'triangle'); this.tone(784, 0.22, 0.12, 'triangle', 0.1); break;
-          case 'lose': this.tone(392, 0.16, 0.1, 'triangle'); this.tone(330, 0.24, 0.1, 'triangle', 0.12); break;
-          case 'alert': this.tone(659, 0.13, 0.11, 'triangle'); this.tone(523, 0.18, 0.1, 'triangle', 0.11); break;
-          case 'tick': this.tone(880, 0.06, 0.07, 'sine'); this.noise(0.02, 1200, 0.06); break;
-          case 'nope': this.tone(330, 0.1, 0.09, 'triangle'); this.tone(262, 0.15, 0.09, 'triangle', 0.08); break;
-          case 'slap': this.tone(140, 0.12, 0.16, 'sine'); this.noise(0.09, 700, 0.32); break;
-          // Real Burns: a soft slap, a hard slap, and cards being shuffled
-          case 'slapSoft': this.noise(0.06, 1400, 0.2); this.tone(220, 0.06, 0.05, 'sine'); break;
-          case 'slapHard': this.tone(110, 0.14, 0.2, 'sine'); this.noise(0.11, 600, 0.42); this.noise(0.05, 1800, 0.12, 0.01); break;
-          case 'riffle': for (var r = 0; r < 7; r++) this.noise(0.025, 2600 + r * 90, 0.07, r * 0.045); break;
-          case 'thud': this.tone(120, 0.09, 0.08, 'sine'); this.noise(0.06, 600, 0.14); break;
-          // Strip-Me: an Action Card, a garment springing off, and it flying away
-          case 'action': this.tone(523, 0.08, 0.1, 'triangle'); this.tone(784, 0.15, 0.11, 'triangle', 0.07); break;
-          case 'boing': this.slide(170, 640, 0.17, 0.12, 'sine', 0); this.slide(640, 230, 0.3, 0.08, 'sine', 0.17); break;
-          case 'whoosh': for (var w = 0; w < 6; w++) this.noise(0.06, 800 + w * 420, 0.06, w * 0.035); break;
-          case 'pop': this.tone(620, 0.07, 0.06, 'sine'); this.tone(930, 0.08, 0.05, 'sine', 0.05); break;   // a chat message or a reaction
-          case 'buzzer': this.tone(185, 0.55, 0.06, 'square'); this.tone(191, 0.55, 0.045, 'sawtooth'); this.noise(0.06, 500, 0.08); break;   // time's up
-          case 'bull':   // a short, low call: two notes and a thump
-            this.tone(196, 0.12, 0.12, 'triangle'); this.tone(147, 0.2, 0.12, 'triangle', 0.09); this.noise(0.08, 600, 0.22); break;
-          case 'bray':   // a soft hee-haw
-            this.slide(560, 660, 0.22, 0.07, 'triangle', 0); this.slide(330, 280, 0.32, 0.08, 'triangle', 0.24);
-            this.slide(540, 640, 0.2, 0.05, 'triangle', 0.62); this.slide(320, 270, 0.3, 0.06, 'triangle', 0.84);
-            break;
-          case 'victory': [523, 659, 784, 1046].forEach(function (f, i) { Sound.tone(f, 0.22, i === 3 ? 0.09 : 0.11, i === 3 ? 'sine' : 'triangle', i * 0.11); }); break;
-        }
-      } catch (e) { /* audio is optional */ }
-    }
+  UI.buzzOn = true;   // Settings
+  UI.buzz = function (ms) {
+    if (!UI.buzzOn) return;
+    try { if (navigator.vibrate) navigator.vibrate(ms || 12); } catch (e) { /* not allowed here */ }
   };
 
-  UI.buzz = function (ms) {
-    try { if (navigator.vibrate) navigator.vibrate(ms || 12); } catch (e) { /* not allowed here */ }
+  /* A pack of cards looks as thick as the number of cards in it. */
+  UI.setPack = function (el, n) {
+    el.classList.toggle('none', !n);
+    el.style.setProperty('--depth', (n ? Math.min(9, 0.8 + n * 0.17) : 0).toFixed(1) + 'px');
   };
 
   /* Small inline icons used by the shell and tables. */
@@ -255,6 +157,10 @@
     musicOn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17.5V6.5l10-2.5v11"/><circle cx="6.5" cy="17.5" r="2.6" fill="currentColor" stroke="none"/><circle cx="16.5" cy="15" r="2.6" fill="currentColor" stroke="none"/></svg>',
     musicOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17.5V6.5l10-2.5v11"/><circle cx="6.5" cy="17.5" r="2.6" fill="currentColor" stroke="none"/><circle cx="16.5" cy="15" r="2.6" fill="currentColor" stroke="none"/><path d="M3.5 3.5l17 17"/></svg>',
     eyeOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><path d="M4 4l16 16"/></svg>',
+    people: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.4"/><path d="M2.8 20c.6-3.6 3.2-5.6 6.2-5.6s5.6 2 6.2 5.6"/><circle cx="17.2" cy="9" r="2.6"/><path d="M16.4 14.6c2.5.2 4.3 1.9 4.8 5"/></svg>',
+    cup: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h10v5a5 5 0 01-10 0z"/><path d="M7 5.5H4.5v1.2a3.3 3.3 0 003.1 3.3M17 5.5h2.5v1.2a3.3 3.3 0 01-3.1 3.3"/><path d="M12 13.5v3.5M8 20.5h8M9.2 20.5c.3-2 1.4-3.4 2.8-3.4s2.5 1.4 2.8 3.4"/></svg>',
+    next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>',
+    gear: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M10.3 2.6h3.4l.6 2.6a7.3 7.3 0 011.9 1.1l2.6-.8 1.7 3-2 1.8a7.4 7.4 0 010 2.2l2 1.8-1.7 3-2.6-.8a7.3 7.3 0 01-1.9 1.1l-.6 2.6h-3.4l-.6-2.6a7.3 7.3 0 01-1.9-1.1l-2.6.8-1.7-3 2-1.8a7.4 7.4 0 010-2.2l-2-1.8 1.7-3 2.6.8a7.3 7.3 0 011.9-1.1zM12 8.4a3.6 3.6 0 100 7.2 3.6 3.6 0 000-7.2z" transform="translate(0 .4)"/></svg>',
     flame: '<svg class="flame" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-flame"/></svg>',
     stopwatch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5"/><path d="M9.5 2.5h5M12 2.5V6M12 13.5V9.5M18.3 6.7l1.6-1.6"/></svg>'
   };

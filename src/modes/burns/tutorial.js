@@ -79,7 +79,7 @@
         { next: true, target: 'hand', text: 'These are your cards. Only you can see them.' },
         { next: true, target: 'lead', text: 'Everyone gets 4 cards, then one more is turned face up: the starter. Its suit, ' + S('D') + ' diamonds, is the suit everyone must play in the first set.' },
         { next: true, title: 'Lucky deal?', text: 'There’s an optional Flush rule you can switch on before a game: if your 4 starting cards are all different suits, you win on the spot. It’s off here, so let’s play.' },
-        { target: 'card:KD', text: 'Play a diamond. Tap your ' + K('KD') + ' once to pick it, then tap it again, or press Play.', done: function (ctx) { return ctx.me.committed; }, after: 400 },
+        { target: 'card:KD', text: 'Play a diamond. Flick your ' + K('KD') + ' up onto the table. Or tap it to pick it, then tap it again.', done: function (ctx) { return ctx.me.committed; }, after: 400 },
         { target: 'seats', watch: true, text: 'Your card lies face down, so Mia and Dex can’t see it. When everyone has played, all the cards are turned over together.', done: function (ctx) { return ctx.v.revealed; }, after: 1500 },
         { next: true, target: function (ctx) { return 'slot:' + winner(ctx); }, text: function (ctx) {
           return 'The highest card wins the set. Cards rank from 2 (lowest) up to 10, Jack, Queen, King and Ace (highest). ' + winText(ctx);

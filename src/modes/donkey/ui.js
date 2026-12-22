@@ -69,18 +69,17 @@
     this.build();
     var self = this;
     this.unsub = session.on(function () { self.update(); });
-    this.onResize = function () { if (self.v) self.layoutHand(sortHand(self.v.hand)); };
+    this.onResize = function () { if (self.v) self.cards.layout(sortHand(self.v.hand)); };
     window.addEventListener('resize', this.onResize);
     this.update();
   }
+  UI.tableMotion(DonkeyTable.prototype);   // hide, unhide, run, after, send, shake…
 
   DonkeyTable.prototype.destroy = function () {
     if (this.unsub) this.unsub();
     window.removeEventListener('resize', this.onResize);
-    clearTimeout(this.overTimer);
+    this.stopMotion();
     this.root.innerHTML = '';
-    var fx = document.getElementById('fx');
-    if (fx) fx.innerHTML = '';
   };
 
   DonkeyTable.prototype.name = function (pid) {
@@ -132,7 +131,7 @@
         '</div>' +
         '<button class="dk-slap" id="d-slap" type="button" hidden><span>Put down!</span></button>' +
       '</div>' +
-      '<div class="status" id="d-status" aria-live="polite"><p class="status-main"></p><p class="status-sub"></p></div>' +
+      '<div class="status" id="d-status" aria-live="polite" data-toast><p class="status-main"></p><p class="status-sub"></p></div>' +
       '<div class="dk-choices" id="d-choices" hidden></div>' +
       '<div class="dk-me" id="d-me">' +
         '<div class="dk-me-info">' + avatarHtml('Y') + '<div class="dk-me-text"><span class="me-name">You</span>' + wordHtml(v.word) + '</div></div>' +
@@ -151,7 +150,7 @@
       seat.dataset.pid = p.id;
       seat.style.setProperty('--paint', PAINTS[(i - 1 + PAINTS.length) % PAINTS.length]);
       seat.innerHTML = avatarHtml(p.name.charAt(0)) +
-        '<span class="seat-name">' + UI.esc(p.name) + '</span>' + wordHtml(v.word) +
+        '<span class="plate"><span class="seat-name">' + UI.esc(p.name) + '</span>' + wordHtml(v.word) + '</span>' +
         '<div class="dk-fan"></div><span class="seat-chip"></span>';
       table.appendChild(seat);
       self.seatEls[p.id] = {
@@ -194,14 +193,16 @@
       table: this.root.querySelector('#d-table'),
       slap: this.root.querySelector('#d-slap')
     };
-    this.renderAudio();
+    this.app.paintAudio();
 
     this.root.querySelector('#d-menu').addEventListener('click', function () { self.app.openMenu(); });
-    this.el.music.addEventListener('click', function () { self.app.toggleMusic(); self.renderAudio(); });
-    this.el.sound.addEventListener('click', function () { self.app.toggleSound(); self.renderAudio(); });
-    this.el.hand.addEventListener('click', function (e) {
-      var btn = e.target.closest('.hcard');
-      if (btn) self.tapCard(btn.dataset.id, btn);
+    this.el.music.addEventListener('click', function () { self.app.toggleMusic(); });
+    this.el.sound.addEventListener('click', function () { self.app.toggleSound(); });
+    this.cards = new UI.Hand({
+      wrap: this.el.handWrap, hand: this.el.hand, els: this.handEls, gap: 8,
+      flick: function () { var v = self.v; return !!v && !!v.canPass && !v.canDeclare; },
+      play: function (id) { self.cards.flickKnown(); return self.pass(id); },
+      tap: function (id, el) { self.tapCard(id, el); }
     });
     this.el.pass.addEventListener('click', function () { if (self.selected) self.pass(self.selected); });
     this.el.declare.addEventListener('click', function () { self.declare(); });
@@ -216,16 +217,6 @@
       if (b.dataset.target) self.challenge(b.dataset.target);
       if (b.dataset.call) self.call(b.dataset.call);
     });
-  };
-
-  DonkeyTable.prototype.renderAudio = function () {
-    var m = UI.Music.on, s = UI.Sound.on;
-    this.el.music.innerHTML = m ? UI.icon.musicOn : UI.icon.musicOff;
-    this.el.music.setAttribute('aria-label', m ? 'Music on. Tap to turn it off.' : 'Music off. Tap to turn it on.');
-    this.el.music.classList.toggle('off', !m);
-    this.el.sound.innerHTML = s ? UI.icon.soundOn : UI.icon.soundOff;
-    this.el.sound.setAttribute('aria-label', s ? 'Sound effects on. Tap to mute.' : 'Sound effects off. Tap to turn on.');
-    this.el.sound.classList.toggle('off', !s);
   };
 
   /* ---------- update cycle ---------- */
@@ -249,14 +240,14 @@
 
     if (v.phase === 'over' && !this.overShown) {
       this.overShown = true;
-      this.overTimer = setTimeout(function () { self.app.showResult(self.v); }, events.length ? 2400 : 200);
+      this.after(events.length ? 2400 : 200, function () { self.app.showResult(self.v); });
     }
   };
 
   /* Where things are on screen before the DOM changes. */
   DonkeyTable.prototype.capture = function () {
     var pre = { hand: {} };
-    for (var id in this.handEls) pre.hand[id] = this.handEls[id].getBoundingClientRect();
+    for (var id in this.handEls) pre.hand[id] = this.cards.placeOf(id);   // under your finger, if you flicked it
     return pre;
   };
 
@@ -274,24 +265,24 @@
             k++;
             if (pid === me && e.mine) {
               var c = e.mine.hand[r];
-              add({ from: 'center', to: 'h:' + c.id, card: c, delay: delay, duration: 320, hide: 'h:' + c.id, sound: 'deal' });
+              add({ from: 'center', to: 'h:' + c.id, card: c, turn: true, delay: delay, duration: 400, hide: 'h:' + c.id, sound: 'deal' });
             } else {
-              add({ from: 'center', to: 'seat:' + pid, card: null, delay: delay, duration: 300, sound: k % 2 ? 'deal' : null });
+              add({ from: 'center', to: 'seat:' + pid, card: null, delay: delay, duration: 340, sound: k % 2 ? 'deal' : null });
             }
           });
         }
       } else if (e.type === 'pass') {
         if (e.from === me && e.mine) {
-          add({ fromRect: pre && pre.hand[e.mine.card.id], from: 'seat:' + me, to: 'seat:' + e.to, card: e.mine.card, duration: 380 });
+          add({ fromRect: pre && pre.hand[e.mine.card.id], from: 'seat:' + me, to: 'seat:' + e.to, card: e.mine.card, turn: 'down', duration: 420, sound: 'play' });
         } else if (e.to === me && e.mine) {
-          add({ from: 'seat:' + e.from, to: 'h:' + e.mine.card.id, card: e.mine.card, duration: 420, hide: 'h:' + e.mine.card.id });
+          add({ from: 'seat:' + e.from, to: 'h:' + e.mine.card.id, card: e.mine.card, turn: true, duration: 460, hide: 'h:' + e.mine.card.id, sound: 'draw' });
         } else {
-          add({ from: 'seat:' + e.from, to: 'seat:' + e.to, card: null, duration: 380 });
+          add({ from: 'seat:' + e.from, to: 'seat:' + e.to, card: null, duration: 400, sound: 'deal' });
         }
       } else if (e.type === 'declare') {
         e.cards.forEach(function (c, i) {
           var fromRect = e.player === me && pre ? pre.hand[c.id] : null;
-          add({ fromRect: fromRect, from: 'seat:' + e.player, to: 'four:' + i, card: c, delay: 70 + i * 55, duration: 340, hide: 'four:' + i });
+          add({ fromRect: fromRect, from: 'seat:' + e.player, to: 'four:' + i, card: c, turn: !fromRect, delay: 70 + i * 55, duration: 360, hide: 'four:' + i });
         });
       }
     });
@@ -312,26 +303,6 @@
       return s ? (s.fan.lastElementChild || s.fan) : null;
     }
     return null;
-  };
-
-  DonkeyTable.prototype.run = function (plan) {
-    var self = this;
-    plan.flights.forEach(function (f) {
-      var from = f.fromRect ? null : self.target(f.from);
-      var to = self.target(f.to);
-      if (f.sound) setTimeout(function () { UI.Sound.play(f.sound); }, f.delay || 0);
-      UI.fly({ from: from, fromRect: f.fromRect, to: to, card: f.card, delay: f.delay, duration: f.duration })
-        .then(function () { if (f.hide) self.unhide(f.hide); });
-    });
-  };
-
-  DonkeyTable.prototype.hide = function (key) { this.hidden[key] = (this.hidden[key] || 0) + 1; };
-  DonkeyTable.prototype.unhide = function (key) {
-    this.hidden[key] = Math.max(0, (this.hidden[key] || 0) - 1);
-    if (this.hidden[key]) return;
-    delete this.hidden[key];
-    var el = this.target(key);
-    if (el) el.style.visibility = '';
   };
 
   /* ---------- rendering ---------- */
@@ -516,7 +487,7 @@
       case 'pass': {
         var to = this.name(this.nextOf(v, v.turn));
         if (v.canDeclare) return { main: '<span class="hl">You have ' + four + '!</span> Put them down.', sub: 'Tap Four of a kind before anyone else gets there.' };
-        if (v.canPass) return { main: '<span class="hl">Your turn.</span> Pass a card to ' + to + '.' + timer, sub: 'Keep the cards you’re collecting. Tap a card, then tap it again.' };
+        if (v.canPass) return { main: '<span class="hl">Your turn.</span> Pass a card to ' + to + '.' + timer, sub: 'Keep the cards you’re collecting. Flick one up to pass it, or tap it twice.' };
         return { main: this.name(v.turn) + ' is passing to ' + (to === 'You' ? 'you' : to) + '…', sub: 'Watch for four of a kind, and be quick to put your cards down.' };
       }
       case 'declared':
@@ -630,24 +601,7 @@
     for (var id in this.handEls) {
       if (!keep[id]) { this.handEls[id].parentNode.removeChild(this.handEls[id]); delete this.handEls[id]; }
     }
-    this.layoutHand(cards);
-  };
-
-  DonkeyTable.prototype.layoutHand = function (cards) {
-    var wrap = this.el.handWrap;
-    var cs = getComputedStyle(wrap);
-    var W = wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    var cw = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hcw')) || 58;
-    var n = cards.length;
-    var step = n > 1 ? Math.min(cw + 8, (W - cw) / (n - 1)) : 0;
-    var total = n ? (n - 1) * step + cw : 0;
-    var offset = Math.max(0, (W - total) / 2);
-    this.el.hand.style.width = W + 'px';
-    var self = this;
-    cards.forEach(function (c, i) {
-      var el = self.handEls[c.id];
-      if (el) el.style.left = (offset + i * step) + 'px';
-    });
+    this.cards.layout(cards);
   };
 
   /* ~20×/s from the app loop: pass and tie-breaker countdowns. */
@@ -694,43 +648,26 @@
       if (v.phase === 'pass') UI.toast('Wait for your turn. ' + this.name(v.turn) + ' is passing.');
       return;
     }
-    if (this.selected === id) { this.pass(id); return; }
+    if (this.selected === id) { if (this.pass(id) && !this.app.tutorial) this.cards.tipAfterTap(); return; }
     this.selected = id;
+    UI.Sound.play('lift', { pan: UI.panOf(el) });
     UI.buzz(8);
     this.renderHand(v);
     this.renderMe(v);
   };
 
-  DonkeyTable.prototype.shake = function (el) {
-    if (!el) return;
-    el.classList.remove('shake');
-    void el.offsetWidth;
-    el.classList.add('shake');
-  };
-
-  /* A move. At this table the answer is immediate; at an online table it
-     comes back from the server a moment later, and further taps wait for it. */
-  DonkeyTable.prototype.send = function (type, payload, then) {
-    if (this.sending) return;
-    var self = this;
-    this.sending = true;
-    var finish = function (res) { self.sending = false; if (then) then(res); };
-    var res = this.session.act(this.me, type, payload, finish);
-    if (!res || !res.pending) finish(res);
-  };
-
   DonkeyTable.prototype.pass = function (id) {
     var self = this;
-    this.send('pass', { cardId: id }, function (res) {
+    return this.send('pass', { cardId: id }, function (res) {
       self.selected = null;
       if (!res.ok) {
         // put the card back so it's clear nothing was passed
+        self.cards.back();
         if (self.v) { self.renderHand(self.v); self.renderMe(self.v); }
         UI.toast(UI.esc(res.message));
         UI.Sound.play('nope');
         return;
       }
-      UI.Sound.play('play');
       UI.buzz(10);
     });
   };
@@ -751,9 +688,7 @@
     var m = 8, W = t.clientWidth, H = t.clientHeight, bw = b.offsetWidth || 132, bh = b.offsetHeight || 60;
     b.style.left = Math.round(m + at.x * Math.max(0, W - bw - 2 * m)) + 'px';
     b.style.top = Math.round(m + at.y * Math.max(0, H - bh - 2 * m)) + 'px';
-    b.classList.remove('hop');
-    void b.offsetWidth;
-    b.classList.add('hop');
+    UI.again(b, 'hop');
     this.slapShownAt = performance.now();
   };
 
@@ -772,6 +707,8 @@
     }
     this.slapped = key;
     UI.Sound.play('slap');
+    UI.thump(this.el.table, 4);
+    UI.Fx.puff(this.el.slap, 16);
     UI.buzz(25);
     var self = this;
     this.send('react', {}, function (res) { if (!res.ok && res.code === 'offline') self.slapped = null; });
@@ -795,19 +732,19 @@
     var me = this.me, self = this;
     events.forEach(function (e) {
       switch (e.type) {
-        case 'pass':
-          if (e.to === me) UI.Sound.play('draw');
-          else if (e.from !== me) UI.Sound.play('deal');
-          break;
         case 'declare':
-          setTimeout(function () { UI.Sound.play('slap'); }, 380);
+          self.after(400, function () { UI.Sound.play('slap'); UI.thump(self.el.table, 4); UI.Fx.puff(self.el.four, 16); });
           break;
         case 'react':
-          if (e.player !== me) UI.Sound.play('thud');
+          if (e.player !== me) {
+            var fan = self.seatEls[e.player] && self.seatEls[e.player].fan;
+            UI.Sound.play('thud', { pan: UI.panOf(fan) });
+            UI.thump(self.el.table, 2);
+            UI.Fx.puff(fan, 8);
+          }
           break;
         case 'roundEnd':
-          if (e.losers.indexOf(me) >= 0) setTimeout(function () { UI.Sound.play('bray'); }, 250);
-          else setTimeout(function () { UI.Sound.play('win'); }, 250);
+          self.after(250, function () { UI.Sound.play(e.losers.indexOf(me) >= 0 ? 'bray' : 'win'); });
           break;
         case 'timeout':
           if (e.player === me) {
@@ -820,7 +757,7 @@
           UI.Sound.play('flip');
           break;
         case 'gameOver':
-          setTimeout(function () { UI.Sound.play(e.winners.indexOf(me) >= 0 ? 'victory' : 'lose'); }, 900);
+          self.after(900, function () { UI.Sound.play(e.winners.indexOf(me) >= 0 ? 'victory' : 'lose'); });
           break;
       }
     });
@@ -904,6 +841,8 @@
     };
   };
 
+  UI.signs = UI.signs || {};
+  UI.signs.donkey = { blurb: 'Pass a card, collect four, don’t be last' };   // for its sign on the home screen
   CT.UI.presenters = CT.UI.presenters || {};
   CT.UI.presenters.donkey = DonkeyTable;
 })(window.CT);

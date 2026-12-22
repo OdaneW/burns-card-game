@@ -13,6 +13,10 @@
   var TUTORIALS_KEY = 'cardtable.tutorials.v1';   // per mode: 'offered' or 'started'
   var BOT_NAMES = ['Mia', 'Dex', 'Rae', 'Kofi', 'Tess', 'Jun', 'Nia', 'Omar', 'Lena', 'Ravi', 'Zoe', 'Ike'];
 
+  // buttons whose taps already make a sound: cards, decks, the calls in the games, switches
+  var OWN_SOUND = '.hcard, .deck, .sm-deck, .sm-tool, .dk-slap, .dk-four-btn, .bl-bull, .btn-play, .pen-stop, .pen-suitbtn, .rx-btn, .swatch, .switch, [id$="-sound"], [data-mute]';
+  var AWAKE_MS = 4 * 60 * 1000;   // the screen stays on this long after your last touch
+
   function $(id) { return document.getElementById(id); }
 
   function pickNames(n) {
@@ -25,6 +29,20 @@
   }
 
   function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, n)); }
+
+  function players(m) { return m.players.min === m.players.max ? String(m.players.min) : m.players.min + '–' + m.players.max; }
+
+  /* A mode's name in painted letters. "Pass-Roun Donkey" goes on two lines, the
+     part everyone calls it by the bigger. */
+  function wordmark(mode, tag) {
+    var name = mode.name.toUpperCase(), short = String(mode.shortName || '').toUpperCase(), size = '';
+    var html = UI.esc(name);
+    if (short && short !== name && name.slice(-short.length) === short) {
+      html = '<small>' + UI.esc(name.slice(0, -short.length).trim()) + '</small>' + UI.esc(short);
+      size = ' long';
+    } else if (name.length > 6) size = ' mid';
+    return '<' + tag + ' class="wordmark' + size + '">' + html + '</' + tag + '>';
+  }
 
   /* A mode's decorative fan of three cards (each mode picks its own). */
   function fanHtml(mode) {
@@ -55,19 +73,25 @@
       this.migrateSettings();
       this.stats = UI.store.get(STATS_KEY, {}) || {};
       this.tutorialLog = UI.store.get(TUTORIALS_KEY, {}) || {};
-      UI.Sound.on = this.settings.sound !== false;
-      UI.Music.on = this.settings.music !== false;
+      UI.Settings.apply(this.settings);
 
       // Browsers only allow audio after a tap; start the music on the first one.
       document.addEventListener('pointerdown', function () {
+        self.touchedAt = Date.now();
         UI.Sound.unlock();
         if (UI.Music.on && !UI.Music.playing) UI.Music.start();
+      }, true);
+      // every button gives a little knock, except those with a sound of their own
+      document.addEventListener('click', function (e) {
+        var b = e.target.closest && e.target.closest('button, .mode-tile');
+        if (b && !b.disabled && !b.matches(OWN_SOUND)) UI.Sound.play('tap', { pan: UI.panOf(b) * 0.6 });
       }, true);
       document.addEventListener('visibilitychange', function () { self.onVisibility(); });
       document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && self.sheet && self.sheet !== 'result') self.closeSheet(); });
       $('overlay').addEventListener('click', function (e) { if (e.target === this && self.sheet !== 'confirm' && self.sheet !== 'intro') self.closeSheet(); });
       setInterval(function () { self.loop(); }, 50);
-      setInterval(function () { self.save(); }, 2500);
+      setInterval(function () { self.save(); self.keepAwake(); }, 2500);
+      this.listenForBack();
 
       var hot = window.claude && window.claude.hot;
       if (hot && typeof hot.snapshot === 'function') {
@@ -121,22 +145,28 @@
     /* ---------- screens ---------- */
 
     show: function (name) {
+      var was = this.screen, first = !this.shown;
       this.screen = name;
+      this.shown = true;
       ['home', 'setup', 'table', 'lobby', 'friends'].forEach(function (s) { var el = $('screen-' + s); if (el) el.hidden = s !== name; });
+      // further in comes from the right, back from the left, and a table just appears
+      var depth = { home: 0, friends: 1, setup: 1, lobby: 1, table: 2 };
+      if (first || was !== name) UI.enter($('screen-' + name), first || name === 'table' ? 'fade' : depth[name] > depth[was] ? 'on' : 'back');
+      this.keepAwake();
     },
 
     showHome: function () {
       var self = this;
       if (this.session && this.session.state.phase !== 'over') { this.session.pause(); this.save(); }
+      this.settle();
       this.show('home');
       var save = this.loadSave();
       var modes = CT.listModes();
       var html =
-        '<header class="home-head"><p class="eyebrow">Card table</p>' +
-        '<span class="spacer"></span>' +
+        '<header class="home-head"><h1 class="home-title">Pick a game</h1>' +
         '<button class="icon-btn" id="h-music" type="button"></button>' +
-        '<button class="icon-btn" id="h-sound" type="button"></button></header>' +
-        '<h1 class="home-title">Pick a game</h1>';
+        '<button class="icon-btn" id="h-sound" type="button"></button>' +
+        '<button class="icon-btn" id="h-settings" type="button" aria-label="Settings">' + UI.icon.gear + '</button></header>';
       if (save) {
         var st = save.session.state;
         var mode = CT.getMode(save.session.modeId);
@@ -148,44 +178,32 @@
       if (this.online) html += this.online.rejoinHtml();
       html += '<section class="modes">';
       modes.forEach(function (m) {
-        var hand = m.handText ? ' · ' + m.handText : m.handSize ? ' · ' + m.handSize + ' cards each' : '';
-        html += '<article class="mode-tile" data-mode="' + m.id + '">' +
-          '<div class="mode-top"><h2 class="wordmark' + (m.name.length > 10 ? ' long' : '') + '">' + UI.esc(m.name.toUpperCase()) + '</h2>' +
-          fanHtml(m) + '</div>' +
-          '<p class="tag">' + UI.esc(m.tagline || '') + '</p>' +
-          '<p class="meta">' + (m.players.min === m.players.max ? m.players.min : m.players.min + '–' + m.players.max) + ' players' + hand + ' · you vs computer players</p>' +
-          '<div class="mode-actions"><button class="btn btn-primary" type="button" data-play="' + m.id + '">Play ' + UI.esc(m.shortName || m.name) + '</button>' +
-          '<button class="btn btn-ghost" type="button" data-rules="' + m.id + '">How to play</button></div>' +
+        var sign = (UI.signs || {})[m.id] || {}, rec = self.stats[m.id];
+        html += '<article class="mode-tile sign" data-mode="' + m.id + '">' +
+          fanHtml(m) + wordmark(m, 'h2') +
+          '<p class="tag">' + UI.esc(sign.blurb || m.tagline || '') + '</p>' +
+          '<p class="meta"><span>' + UI.icon.people + '<b aria-label="' + players(m) + ' players">' + players(m) + '</b></span>' +
+            (rec && rec.played ? '<span>' + UI.icon.cup + '<b aria-label="You’ve won ' + rec.won + ' of ' + rec.played + '">' + rec.won + ' of ' + rec.played + '</b></span>' : '') + '</p>' +
+          '<div class="mode-actions"><button class="btn btn-primary" type="button" data-play="' + m.id + '" aria-label="Play ' + UI.esc(m.shortName || m.name) + '">Play</button>' +
+          '<button class="btn btn-ghost btn-help" type="button" data-rules="' + m.id + '" aria-label="How to play ' + UI.esc(m.name) + '">?</button></div>' +
           '</article>';
       });
+      html += '</section><section class="home-more">';
       if (this.online) html += this.online.tileHtml();
       if (this.friends) html += this.friends.tileHtml();
-      html += '<article class="mode-tile soon"><h3>More games</h3><p>New modes appear here as their rules are added.</p></article></section>';
-      var lines = modes.map(function (m) {
-        var s = self.stats[m.id];
-        if (!s || !s.played) return '';
-        return UI.esc(m.name) + ': <b>' + s.won + '</b> ' + (s.won === 1 ? 'win' : 'wins') + ' from <b>' + s.played + '</b> ' + (s.played === 1 ? 'game' : 'games');
-      }).filter(Boolean);
-      if (lines.length) html += '<p class="record">Your record · ' + lines.join(' · ') + '</p>';
+      html += '</section><p class="more-note">More games appear here as their rules are added.</p>';
       if (CT.BUILD) html += '<p class="build">Version ' + UI.esc(CT.BUILD.version) + ' · build ' + UI.esc(CT.BUILD.id) + '</p>';
       var home = $('screen-home');
       home.innerHTML = html;
       fillFans(home);
-      var snd = $('h-sound'), mus = $('h-music');
-      var paintAudio = function () {
-        mus.innerHTML = UI.Music.on ? UI.icon.musicOn : UI.icon.musicOff;
-        mus.setAttribute('aria-label', UI.Music.on ? 'Music on. Tap to turn it off.' : 'Music off. Tap to turn it on.');
-        mus.classList.toggle('off', !UI.Music.on);
-        snd.innerHTML = UI.Sound.on ? UI.icon.soundOn : UI.icon.soundOff;
-        snd.setAttribute('aria-label', UI.Sound.on ? 'Sound effects on. Tap to mute.' : 'Sound effects off. Tap to turn on.');
-        snd.classList.toggle('off', !UI.Sound.on);
-      };
-      paintAudio();
-      mus.addEventListener('click', function () { self.toggleMusic(); paintAudio(); });
-      snd.addEventListener('click', function () { self.toggleSound(); paintAudio(); });
+      this.paintAudio();
+      $('h-music').addEventListener('click', function () { self.toggleMusic(); });
+      $('h-sound').addEventListener('click', function () { self.toggleSound(); });
       if (save) $('h-resume').addEventListener('click', function () { self.resume(save); });
-      home.querySelectorAll('[data-play]').forEach(function (b) {
-        b.addEventListener('click', function () { self.play(b.dataset.play); });
+      $('h-settings').addEventListener('click', function () { self.openSettings(); });
+      // anywhere on a game's sign plays it, except its "?"
+      home.querySelectorAll('.mode-tile').forEach(function (t) {
+        t.addEventListener('click', function (e) { if (!e.target.closest('[data-rules]')) self.play(t.dataset.mode); });
       });
       home.querySelectorAll('[data-rules]').forEach(function (b) {
         b.addEventListener('click', function () {
@@ -225,8 +243,9 @@
       }).join('');
       $('screen-setup').innerHTML =
         '<header class="setup-head"><button class="icon-btn" id="s-back" type="button" aria-label="Back to games">' + UI.icon.back + '</button>' +
-        '<span class="wordmark">' + UI.esc(mode.name.toUpperCase()) + '</span></header>' +
+        '<h1 class="home-title">New game</h1></header>' +
         '<div class="setup-body">' +
+          '<div class="setup-sign sign" data-mode="' + mode.id + '">' + wordmark(mode, 'h2') + '<p class="tag">' + UI.esc(mode.tagline || '') + '</p>' + fanHtml(mode) + '</div>' +
           '<section class="field"><h3 id="lbl-opp">' + (fixed ? 'Players' : 'Opponents') + '</h3>' +
           (fixed ? '' : '<div class="seg" role="group" aria-labelledby="lbl-opp">' + opp + '</div>') +
           '<p class="help" id="help-opp"></p></section>' +
@@ -235,6 +254,7 @@
         '<div class="setup-foot"><button class="btn btn-primary btn-wide" id="s-deal" type="button">Deal</button>' +
         '<button class="link-btn" id="s-rules" type="button">How to play</button></div>';
 
+      fillFans($('screen-setup'));
       var paint = function () {
         var c = self.modeSettings(mode);
         $('screen-setup').querySelectorAll('[data-opp]').forEach(function (b) { b.setAttribute('aria-pressed', String(+b.dataset.opp === c.opponents)); });
@@ -295,6 +315,7 @@
        mustn't leave anything on it for the next (Real Burns's penalty round
        once hid the next game's hand). */
     freshTable: function () {
+      this.settle();
       if (this.table) this.table.destroy();
       this.table = null;
       var root = $('screen-table');
@@ -307,6 +328,7 @@
       this.closeSheet(true);
       this.freshTable();
       this.session = session;
+      this.celebrated = false;
       this.recorded = session.state.phase === 'over';
       this.show('table');
       var Presenter = UI.presenters[session.mode.presenter];
@@ -322,6 +344,7 @@
       if (this.sheet !== 'rules') this.closeSheet(true);
       this.freshTable();
       this.session = session;
+      this.celebrated = false;
       this.show('table');
       var Presenter = UI.presenters[session.mode.presenter];
       this.table = new Presenter(this, session, session.me, { restored: !!(opts && opts.restored) });
@@ -330,6 +353,7 @@
     detachOnline: function () {
       if (!this.session || !this.session.remote) return;
       if (this.sheet === 'result' || this.sheet === 'menu' || this.sheet === 'log') this.closeSheet(true);
+      this.settle();
       if (this.table) this.table.destroy();
       this.table = null;
       this.session = null;
@@ -458,28 +482,105 @@
       }
       if (UI.Music.on) UI.Music.start();
       if (this.online) this.online.wake();
+      this.keepAwake();
       this.resumePlay();
+    },
+
+    /* A phone's screen would switch itself off while you wait for the others.
+       It stays on during a game, until you haven't touched it for a while. */
+    keepAwake: function () {
+      if (!navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') return;
+      var self = this, want = this.screen === 'table' && !document.hidden && Date.now() - (this.touchedAt || 0) < AWAKE_MS;
+      if (!want) { if (this.awake) { this.awake.release().catch(function () {}); this.awake = null; } return; }
+      if (this.awake || this.waking) return;
+      this.waking = true;
+      navigator.wakeLock.request('screen').then(function (lock) {
+        self.waking = false;
+        self.awake = lock;
+        lock.addEventListener('release', function () { if (self.awake === lock) self.awake = null; });
+      }, function () { self.waking = false; });   // refused (e.g. battery saver): carry on without
+    },
+
+    /* ---------- the phone's Back button ---------- */
+
+    /* Back closes what's open, or goes back a screen, instead of leaving the
+       app: your taps keep one spare step in the browser's history for it to use
+       up. (Only in the app itself, not in the preview.) */
+    listenForBack: function () {
+      if (!CT.BUILD || CT.BUILD.target !== 'app' || !window.history || !history.pushState) return;
+      var self = this;
+      window.addEventListener('popstate', function () {
+        self.spare = false;
+        if (self.dropped) { self.dropped = false; return; }
+        self.goBack();
+      });
+      document.addEventListener('click', function () { setTimeout(function () { self.spareStep(); }, 0); });
+    },
+    spareStep: function () {
+      var deep = this.screen !== 'home' || !!this.sheet;
+      try {
+        if (deep && !this.spare) { history.pushState({ spare: true }, ''); this.spare = true; }
+        else if (!deep && this.spare) { this.dropped = true; history.back(); }   // home again: the next Back leaves
+      } catch (e) { /* no history here */ }
+    },
+    goBack: function () {
+      var social = this.online && this.online.social;
+      if (social && social.isOpen) social.close();
+      else if (this.sheet) this.closeSheet();
+      else if (this.screen === 'table') this.openMenu();
+      else if (this.screen === 'lobby' && this.online) this.online.confirmLeave();
+      else if (this.screen !== 'home') this.showHome();
+    },
+
+    /* ---------- settings ---------- */
+
+    openSettings: function () { UI.Settings.open(this); },
+
+    /* Change one setting, keep it, and put it to work (quiet: just keep it). */
+    setSetting: function (key, value, quiet) {
+      this.settings[key] = value;
+      UI.store.set(SETTINGS_KEY, this.settings);
+      if (!quiet) UI.Settings.apply(this.settings);
     },
 
     toggleMusic: function () {
       UI.Sound.unlock();
+      // it was turned right down: turning it on brings it back to a level you can hear
+      if (!UI.Music.on && !UI.Music.volume) { UI.Music.volume = 0.6; this.setSetting('musicVolume', 60, true); }
       UI.Music.setOn(!UI.Music.on);
-      this.settings.music = UI.Music.on;
-      UI.store.set(SETTINGS_KEY, this.settings);
+      this.setSetting('music', UI.Music.on, true);
+      this.paintAudio();
     },
 
-    toggleSound: function () {
+    toggleSound: function (quiet) {
       UI.Sound.on = !UI.Sound.on;
-      this.settings.sound = UI.Sound.on;
-      UI.store.set(SETTINGS_KEY, this.settings);
-      if (UI.Sound.on) { UI.Sound.unlock(); UI.Sound.play('tick'); }
+      if (UI.Sound.on && !UI.Sound.volume) { UI.Sound.setVolume(0.6); this.setSetting('soundVolume', 60, true); }
+      this.setSetting('sound', UI.Sound.on, true);
+      this.paintAudio();
+      if (UI.Sound.on && !quiet) { UI.Sound.unlock(); UI.Sound.play('turn'); }
+    },
+
+    /* The music and sound buttons at the top of the home screen and the tables. */
+    paintAudio: function () {
+      var m = UI.Music.on, s = UI.Sound.on;
+      document.querySelectorAll('#h-music, #screen-table .topbar [id$="-music"]').forEach(function (b) {
+        b.innerHTML = m ? UI.icon.musicOn : UI.icon.musicOff;
+        b.setAttribute('aria-label', m ? 'Music on. Tap to turn it off.' : 'Music off. Tap to turn it on.');
+        b.classList.toggle('off', !m);
+      });
+      document.querySelectorAll('#h-sound, #screen-table .topbar [id$="-sound"]').forEach(function (b) {
+        b.innerHTML = s ? UI.icon.soundOn : UI.icon.soundOff;
+        b.setAttribute('aria-label', s ? 'Sound effects on. Tap to mute.' : 'Sound effects off. Tap to turn on.');
+        b.classList.toggle('off', !s);
+      });
     },
 
     /* ---------- sheets ---------- */
 
     openSheet: function (name, html, opts) {
-      var ov = $('overlay');
-      ov.className = 'overlay' + (opts && opts.center ? ' center' : '');
+      var ov = $('overlay'), swap = !ov.hidden && !!this.sheet;   // one sheet turning into another
+      if (!swap && name !== 'result') UI.Sound.play('open');
+      ov.className = 'overlay' + (opts && opts.center ? ' center' : '') + (swap ? ' swap' : '');
       ov.innerHTML = '<div class="sheet ' + ((opts && opts.cls) || '') + '" role="dialog" aria-modal="true" aria-label="' + UI.esc((opts && opts.label) || name) + '">' + html + '</div>';
       ov.hidden = false;
       this.sheet = name;
@@ -491,6 +592,10 @@
 
     closeSheet: function (silent) {
       var ov = $('overlay');
+      if (this.sheet) {
+        UI.leaveSheet(ov);
+        if (!silent) UI.Sound.play('close');
+      }
       ov.hidden = true;
       ov.innerHTML = '';
       this.sheet = null;
@@ -558,12 +663,14 @@
           '<button class="btn btn-primary" type="button" data-close>Keep playing</button>' +
           '<button class="btn btn-ghost" type="button" id="m-rules">How to play</button>' +
           '<button class="btn btn-ghost" type="button" id="m-log">Play-by-play</button>' +
+          '<button class="btn btn-ghost" type="button" id="m-settings">Settings</button>' +
           '<button class="btn btn-ghost" type="button" id="m-new">New game</button>' +
           '<button class="btn btn-ghost" type="button" id="m-home">Back to games</button>' +
         '</div><div id="m-confirm"></div>', { label: 'Game menu' });
       this.wireClose(sheet);
       $('m-rules').addEventListener('click', function () { self.openRules(self.session.mode.id, self.session.state.options); });
       $('m-log').addEventListener('click', function () { self.openLog(); });
+      $('m-settings').addEventListener('click', function () { self.openSettings(); });
       $('m-home').addEventListener('click', function () { self.closeSheet(true); self.showHome(); });
       $('m-new').addEventListener('click', function () {
         var over = self.session.state.phase === 'over';
@@ -615,14 +722,21 @@
       if (this.friends) this.friends.gamePlayed();
     },
 
+    /* A game that ended just before you left the table still counts. */
+    settle: function () {
+      var v = this.table && this.table.v;
+      if (v && v.phase === 'over' && this.session && !this.tutorial) this.record(v, this.table.me);
+    },
+
     /* The end-of-game sheet. The table screen fills in what's particular to
        its game (result: { when, title, why, body, after(sheet) }). */
     showResult: function (v) {
       var self = this;
-      if (this.tutorial) return;   // the tutorial explains the ending itself
+      if (this.tutorial || !this.session) return;   // (the tutorial explains the ending itself)
       var me = this.table ? this.table.me : 'p0';
-      var online = !!(this.session && this.session.remote && this.online);
+      var online = !!(this.session.remote && this.online);
       this.record(v, me);
+      if (this.screen !== 'table') return;          // you've gone back to the games already
       var names = {};
       v.players.forEach(function (p) { names[p.id] = p.id === me ? 'You' : p.name; });
       var winners = v.winners || [];
@@ -645,6 +759,8 @@
           '<button class="btn btn-ghost" type="button" id="r-home">Back to games</button>') +
         '</div>', { cls: 'result', center: true, label: 'Game result' });
       if (r.after) r.after(sheet);
+      if (iWon && !this.celebrated) UI.Fx.confetti();
+      this.celebrated = true;
       if (online) { this.online.wireResult(); return; }
       $('r-again').addEventListener('click', function () { self.closeSheet(true); self.playAgain(); });
       $('r-setup').addEventListener('click', function () { self.closeSheet(true); self.openSetup(self.session.mode.id); });

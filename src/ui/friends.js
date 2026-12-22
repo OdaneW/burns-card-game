@@ -23,7 +23,6 @@
   function $(id) { return document.getElementById(id); }
   function esc(s) { return UI.esc(s); }
 
-  UI.icon.trophy = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h10v5a5 5 0 01-10 0z"/><path d="M7 5.5H4.5v1.2a3.3 3.3 0 003.1 3.3M17 5.5h2.5v1.2a3.3 3.3 0 01-3.1 3.3"/><path d="M12 13.5v3.5M8 20.5h8M9.2 20.5c.3-2 1.4-3.4 2.8-3.4s2.5 1.4 2.8 3.4"/></svg>';
   UI.icon.refresh = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.5 15.75A7.5 7.5 0 1118.5 8.25"/><path d="M19.5 3.5v5h-5"/></svg>';
   UI.icon.addFriend = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9.5" cy="8" r="3.5"/><path d="M3 20c.6-3.7 3.3-5.8 6.5-5.8s5.9 2.1 6.5 5.8"/><path d="M19 7.5v6M16 10.5h6"/></svg>';
 
@@ -197,14 +196,11 @@
       else if (mine.rank === 1) line = 'You’re top for wins, out of you and ' + n + (n === 1 ? ' friend.' : ' friends.');
       else line = 'You’re ' + ordinal(mine.rank) + ' of ' + (n + 1) + ' for wins. ' + rows[0].person.name + ' is top.';
     } else {
-      line = 'Add friends with a code and see who comes out on top in every game.';
+      line = 'Add friends with a code and see who comes out on top.';
     }
-    return '<article class="mode-tile friends-tile">' +
-      '<div class="online-top"><span class="online-icon">' + UI.icon.trophy + '</span>' +
-      '<h2>Friends</h2><span class="chip friends-chip">' + (n ? n + (n === 1 ? ' friend' : ' friends') : 'Leaderboard') + '</span></div>' +
-      '<p class="tag">' + esc(line) + '</p>' +
-      '<div class="mode-actions"><button class="btn btn-primary" type="button" data-friends>' + (n ? 'See the leaderboard' : 'Add friends') + '</button></div>' +
-      '</article>';
+    return '<button class="home-tile friends-tile" type="button" data-friends>' +
+      '<span class="online-top"><span class="online-icon">' + UI.icon.cup + '</span>' +
+      '<span><span class="tile-name">Friends and leaderboard</span><span class="tag">' + esc(line) + '</span></span>' + UI.icon.next + '</span></button>';
   };
 
   Friends.prototype.wireHome = function (root) {

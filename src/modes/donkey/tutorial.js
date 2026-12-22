@@ -52,7 +52,7 @@
         { next: true, title: 'Welcome to Pass-Roun Donkey', text: 'You’re at the table with Mia, Dex and Rae. Only the Jacks, Queens, Kings and Aces are used: 16 cards, four each.' },
         { next: true, target: 'hand', text: 'These are your cards. The aim is to collect four of a kind: four Jacks, Queens, Kings or Aces. You already have two Kings, so go for Kings.' },
         { next: true, target: 'center', text: 'One card at a time travels round the table, clockwise. You pass to Mia, on your left, and you get cards from Rae, on your right.' },
-        { target: 'hand', text: 'You start. Pass a card you don’t need to Mia: tap the ' + K('QD') + ' or the ' + K('JC') + ', then tap it again.', done: iPassed, after: 500 },
+        { target: 'hand', text: 'You start. Pass a card you don’t need to Mia: flick the ' + K('QD') + ' or the ' + K('JC') + ' up, or tap it twice.', done: iPassed, after: 500 },
         { watch: true, target: 'table', text: 'Round it goes: Mia passes to Dex, Dex to Rae, and Rae back to you. Only the player who receives a card sees what it is.',
           done: function (ctx) { return ctx.v.turn === 'p0'; }, after: 700 },
         { next: true, target: 'card:KC', text: 'Rae passed you the ' + K('KC') + ': three Kings! Each time a card reaches you, keep what you’re collecting and pass something else on. In a real game you have 15 seconds to pass, or a random card goes for you.' }

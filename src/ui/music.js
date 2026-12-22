@@ -89,6 +89,7 @@
     on: true,
     playing: false,
     level: 0.65,
+    volume: 1,               // your own setting, 0 to 1 (Settings)
     bus: null,
     timer: null,
     nextBar: 0,
@@ -97,7 +98,7 @@
     MIX: MIX,
 
     start: function () {
-      if (!this.on || this.playing || document.hidden) return;
+      if (!this.on || this.playing || document.hidden || !this.volume) return;
       Sound.unlock();
       var ctx = Sound.ctx;
       if (!ctx) return;
@@ -137,17 +138,48 @@
       if (on) this.start(); else this.stop();
     },
 
+    /* How loud, on the ear's curve (as the effects do it). */
+    loudness: function () { return Math.max(0.0001, this.level * Math.pow(this.volume, 1.6)); },
+    setVolume: function (v) {
+      this.volume = Math.max(0, Math.min(1, v));
+      if (!this.volume) { this.stop(); return; }
+      var ctx = Sound.ctx;
+      if (this.playing && this.bus && ctx) {
+        var g = this.bus.out.gain, t = ctx.currentTime;
+        try {
+          g.cancelScheduledValues(t);
+          g.setValueAtTime(Math.max(0.0001, g.value), t);
+          g.exponentialRampToValueAtTime(this.loudness(), t + 0.12);
+        } catch (e) { /* ignore */ }
+      } else if (this.on) this.start();
+    },
+
+    /* Step back for a moment under a big sound (to: how much of it stays). */
+    dip: function (to, secs) {
+      var ctx = Sound.ctx, bus = this.bus;
+      if (!this.playing || !ctx || !bus) return;
+      var g = bus.duck.gain, t = ctx.currentTime;
+      try {
+        g.cancelScheduledValues(t);
+        g.setValueAtTime(g.value, t);
+        g.setTargetAtTime(to, t, 0.05);
+        g.setTargetAtTime(1, t + secs, 0.35);
+      } catch (e) { /* ignore */ }
+    },
+
     /* One fresh signal chain per start, so notes already scheduled by a
        stopped run can never leak into the next one. */
     build: function (ctx) {
       var t = ctx.currentTime;
       var out = ctx.createGain();
       out.gain.setValueAtTime(0.0001, t);
-      out.gain.exponentialRampToValueAtTime(this.level, t + 3);
+      out.gain.exponentialRampToValueAtTime(this.loudness(), t + 3);
+      var duck = ctx.createGain();   // dips under the big effects
       var comp = ctx.createDynamicsCompressor();
       comp.threshold.value = -20; comp.knee.value = 12; comp.ratio.value = 3;
       comp.attack.value = 0.02; comp.release.value = 0.4;
-      out.connect(comp);
+      out.connect(duck);
+      duck.connect(comp);
       comp.connect(ctx.destination);
 
       // the whole mix is rolled off above ~4 kHz: warm, never shrill
@@ -201,7 +233,7 @@
       var drums = part(MIX.drums, 0.12, lowpass(3600));
       var pad = part(MIX.pad, 0.45, lowpass(900));
 
-      this.bus = { out: out, ep: ep, vib: vibIn, bass: bass, drums: drums, pad: pad, lfos: lfos };
+      this.bus = { out: out, duck: duck, ep: ep, vib: vibIn, bass: bass, drums: drums, pad: pad, lfos: lfos };
     },
 
     /* A dark room: decaying noise that loses its top end as it fades. */

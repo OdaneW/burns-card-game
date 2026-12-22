@@ -148,19 +148,12 @@
     this.update();
   }
 
+  UI.tableMotion(StripMeTable.prototype);   // after, send, stopMotion…
+
   StripMeTable.prototype.destroy = function () {
     if (this.unsub) this.unsub();
-    clearTimeout(this.overTimer);
-    (this.timers || []).forEach(clearTimeout);
+    this.stopMotion();
     this.root.innerHTML = '';
-    var fx = document.getElementById('fx');
-    if (fx) fx.innerHTML = '';
-  };
-
-  StripMeTable.prototype.later = function (fn, ms) {
-    var t = setTimeout(fn, ms);
-    (this.timers = this.timers || []).push(t);
-    return t;
   };
 
   StripMeTable.prototype.name = function (pid) {
@@ -176,7 +169,7 @@
   /* ---------- static layout ---------- */
 
   StripMeTable.prototype.seatHtml = function (p, mine) {
-    var deck = '<span class="sm-stack" aria-hidden="true"><span class="card back"></span><span class="card back"></span><span class="card back"></span></span>' +
+    var deck = '<span class="pack sm-stack" aria-hidden="true"><span class="card back"></span><span class="card back"></span><span class="card back"></span></span>' +
       '<b class="sm-count"></b>';
     return '<section class="sm-seat ' + (mine ? 'sm-me' : 'sm-them') + '" data-pid="' + p.id + '">' +
       '<div class="sm-fig"><span class="sm-bubble" hidden></span>' + avatarSvg(lookFor(p.seat)) + '</div>' +
@@ -212,7 +205,7 @@
           '<div class="sm-pile" id="s-pile"></div>' +
           '<p class="sm-pilecount" id="s-pilecount"></p>' +
         '</div>' +
-        '<div class="status" id="s-status" aria-live="polite"><p class="status-main"></p><p class="status-sub"></p></div>' +
+        '<div class="status" id="s-status" aria-live="polite" data-toast><p class="status-main"></p><p class="status-sub"></p></div>' +
         this.seatHtml(mine, true) +
       '</div>';
 
@@ -233,11 +226,11 @@
       statusMain: $('#s-status .status-main'), statusSub: $('#s-status .status-sub'),
       deck: $('#s-deck'), shuffle: $('#s-shuffle'), autoBtn: $('#s-auto')
     };
-    this.renderAudio();
+    this.app.paintAudio();
 
     $('#s-menu').addEventListener('click', function () { self.app.openMenu(); });
-    this.el.music.addEventListener('click', function () { self.app.toggleMusic(); self.renderAudio(); });
-    this.el.sound.addEventListener('click', function () { self.app.toggleSound(); self.renderAudio(); });
+    this.el.music.addEventListener('click', function () { self.app.toggleMusic(); });
+    this.el.sound.addEventListener('click', function () { self.app.toggleSound(); });
     // a card goes over on the press, not the release: paying four should be quick
     this.el.deck.addEventListener('pointerdown', function (e) { e.preventDefault(); self.tapDeck(); });
     this.el.deck.addEventListener('keydown', function (e) {
@@ -245,16 +238,6 @@
     });
     this.el.shuffle.addEventListener('click', function () { self.shuffle(); });
     this.el.autoBtn.addEventListener('click', function () { self.setAuto(!self.auto); });
-  };
-
-  StripMeTable.prototype.renderAudio = function () {
-    var m = UI.Music.on, s = UI.Sound.on;
-    this.el.music.innerHTML = m ? UI.icon.musicOn : UI.icon.musicOff;
-    this.el.music.setAttribute('aria-label', m ? 'Music on. Tap to turn it off.' : 'Music off. Tap to turn it on.');
-    this.el.music.classList.toggle('off', !m);
-    this.el.sound.innerHTML = s ? UI.icon.soundOn : UI.icon.soundOff;
-    this.el.sound.setAttribute('aria-label', s ? 'Sound effects on. Tap to mute.' : 'Sound effects off. Tap to turn on.');
-    this.el.sound.classList.toggle('off', !s);
   };
 
   /* ---------- update cycle ---------- */
@@ -278,14 +261,14 @@
 
     if (v.phase === 'over' && !this.overShown) {
       this.overShown = true;
-      this.overTimer = setTimeout(function () { self.app.showResult(self.v); }, events.length ? 3600 : 200);
+      this.after(events.length ? 3600 : 200, function () { self.app.showResult(self.v); });
     }
   };
 
   /* Where things are before the screen changes. */
   StripMeTable.prototype.capture = function () {
-    var pre = { pile: this.el.pile.getBoundingClientRect(), decks: {} };
-    for (var pid in this.seats) pre.decks[pid] = this.seats[pid].stack.getBoundingClientRect();
+    var pre = { pile: UI.place(this.el.pile.lastElementChild || this.el.pile), decks: {} };
+    for (var pid in this.seats) pre.decks[pid] = UI.place(this.seats[pid].stack);
     return pre;
   };
 
@@ -298,17 +281,20 @@
         if (!top) return;
         var n = ++self.landing;
         top.style.visibility = 'hidden';
-        UI.fly({ fromRect: pre.decks[e.player], to: top, card: e.card, duration: 230, spin: e.player === self.me ? -6 : 6 }).then(function () {
+        UI.fly({ fromRect: pre.decks[e.player], to: top, card: e.card, turn: true, duration: 280, spin: e.player === self.me ? -6 : 6 }).then(function () {
           if (self.landing === n && top.parentNode) top.style.visibility = '';
+          if (self.gone) return;
+          UI.Sound.play('land', { gain: 0.8 });
+          if (e.demand && top.parentNode) UI.Fx.embers(top, 12);
         });
       } else if (e.type === 'pickup') {
         var to = self.seats[e.player] && self.seats[e.player].stack;
-        for (var i = 0; i < Math.min(6, e.count); i++) UI.fly({ fromRect: pre.pile, to: to, card: null, delay: i * 60, duration: 380 });
+        for (var i = 0; i < Math.min(6, e.count); i++) UI.fly({ fromRect: pre.pile, to: to, card: null, delay: i * 60, duration: 420 });
       } else if (e.type === 'deal') {
         var ids = v.players.map(function (p) { return p.id; });
         for (var j = 0; j < 10; j++) {
           var s = self.seats[ids[j % 2]];
-          UI.fly({ fromRect: pre.pile, to: s && s.stack, card: null, delay: j * 70, duration: 320 });
+          UI.fly({ fromRect: pre.pile, to: s && s.stack, card: null, delay: j * 70, duration: 360 });
         }
       }
     });
@@ -350,7 +336,7 @@
     }
     s.count.textContent = String(p.count);
     s.deck.classList.toggle('empty', p.count === 0);
-    s.stack.querySelectorAll('.card').forEach(function (c, i) { c.style.visibility = p.count > i ? '' : 'hidden'; });
+    UI.setPack(s.stack, p.count);
     var turn = v.phase === 'play' && v.turn === p.id;
     s.seat.classList.toggle('is-turn', turn);
     s.seat.classList.toggle('is-paying', turn && v.owe > 0);
@@ -387,7 +373,7 @@
       this.bannerKey = key;
       this.el.bannerWho.textContent = who || '·';
       this.el.bannerWhat.textContent = what || '·';
-      if (who && !this.quiet) { this.el.banner.classList.remove('pop'); void this.el.banner.offsetWidth; this.el.banner.classList.add('pop'); }
+      if (who && !this.quiet) UI.again(this.el.banner, 'pop');
     }
     if (this.el.pips.innerHTML !== pips) this.el.pips.innerHTML = pips;
     this.el.banner.classList.toggle('hot', !!d && v.phase === 'play');
@@ -518,7 +504,7 @@
       this.clockSec = rs;
       // the last ten seconds beat; the last five tick
       if (rs != null && rs > 0 && rs <= 10) {
-        this.el.clock.classList.remove('beat'); void this.el.clock.offsetWidth; this.el.clock.classList.add('beat');
+        UI.again(this.el.clock, 'beat');
         if (rs <= 5) UI.Sound.play('tick');
       }
     }
@@ -541,15 +527,6 @@
 
   /* ---------- input ---------- */
 
-  StripMeTable.prototype.send = function (type, payload, then) {
-    if (this.sending) return;
-    var self = this;
-    this.sending = true;
-    var finish = function (res) { self.sending = false; if (then) then(res); };
-    var res = this.session.act(this.me, type, payload, finish);
-    if (!res || !res.pending) finish(res);
-  };
-
   StripMeTable.prototype.tapDeck = function () {
     UI.Sound.unlock();
     var v = this.v;
@@ -560,7 +537,7 @@
         this.waitToast = true;
         UI.toast('Wait for ' + this.name(v.turn) + '.');
         var self = this;
-        this.later(function () { self.waitToast = false; }, 2500);
+        this.after(2500, function () { self.waitToast = false; });
       }
       return;
     }
@@ -595,9 +572,7 @@
   };
 
   StripMeTable.prototype.nudge = function (el) {
-    el.classList.remove('nudge');
-    void el.offsetWidth;
-    el.classList.add('nudge');
+    UI.again(el, 'nudge');
   };
 
   /* ---------- the strip sequence ---------- */
@@ -608,7 +583,7 @@
     s.av.classList.remove('mood-shock', 'mood-grin', 'mood-blush');
     if (mood) s.av.classList.add('mood-' + mood);
     var self = this;
-    if (ms) this.later(function () { if (s.av.classList.contains('mood-' + mood)) s.av.classList.remove('mood-' + mood); }, ms);
+    if (ms) this.after(ms, function () { if (s.av.classList.contains('mood-' + mood)) s.av.classList.remove('mood-' + mood); });
     void self;
   };
 
@@ -617,16 +592,16 @@
     if (!s) return;
     s.bubble.textContent = text;
     s.bubble.hidden = false;
-    s.bubble.classList.remove('pop'); void s.bubble.offsetWidth; s.bubble.classList.add('pop');
+    UI.again(s.bubble, 'pop');
     clearTimeout(s.sayTimer);
-    s.sayTimer = this.later(function () { s.bubble.hidden = true; }, ms || 1600);
+    s.sayTimer = this.after(ms || 1600, function () { s.bubble.hidden = true; });
   };
 
   StripMeTable.prototype.bounce = function (pid, cls, ms) {
     var s = this.seats[pid];
     if (!s) return;
-    s.fig.classList.remove(cls); void s.fig.offsetWidth; s.fig.classList.add(cls);
-    this.later(function () { s.fig.classList.remove(cls); }, ms);
+    UI.again(s.fig, cls);
+    this.after(ms, function () { s.fig.classList.remove(cls); });
   };
 
   /* The loser blushes, the garment flies off with a boing, they shiver; the winner cheers. */
@@ -638,13 +613,13 @@
     this.bounce(winner, 'cheer', 1100);
     this.mood(loser, 'shock');
     this.say(loser, e.final ? 'Nooo!' : ['Oh no!', 'Eek!', 'Hey!', 'Not that!'][e.round % 4], 1400);
-    this.later(function () {
+    this.after(650, function () {
       var g = s && s.av.querySelector('.gm-' + kind);
       if (g) { g.classList.add('flying', 'fly-' + kind); }
       UI.Sound.play('boing');
-      self.later(function () { UI.Sound.play('whoosh'); }, 180);
-    }, 650);
-    this.later(function () {
+      self.after(180, function () { UI.Sound.play('whoosh'); });
+    });
+    this.after(1750, function () {
       var g = s && s.av.querySelector('.gm-' + kind);
       if (g) { g.classList.remove('flying', 'fly-' + kind); g.classList.add('off'); }
       if (self.flying && self.flying.pid === loser) self.flying = null;
@@ -652,7 +627,7 @@
       self.mood(loser, e.final ? 'shock' : 'blush', e.final ? 0 : 2400);
       self.bounce(loser, 'shiver', 1300);
       self.say(loser, e.final ? 'That’s my last one!' : 'Brrr!', 1500);
-    }, 1750);
+    });
   };
 
   /* ---------- sounds and notices ---------- */
@@ -667,7 +642,12 @@
             UI.Sound.play('action');
             if (e.player !== me) { UI.buzz(30); self.say(e.player, e.cancelled ? 'Ha! Your turn!' : 'Pay up!', 1100); }
             else self.say(e.player, e.cancelled ? 'Saved!' : 'Pay up!', 1000);
-          } else UI.Sound.play('flip');
+          } else {
+            UI.Sound.play('flip', { pan: 0.25 });
+            // paying up: a note higher with every card
+            var d = v.demand;
+            if (d && v.owe) UI.Sound.play('count', { step: d.n - v.owe - 1, gain: 0.8, delay: 0.16 });
+          }
           break;
         case 'paid':
           UI.Sound.play(e.player === me ? 'nope' : 'win');
@@ -678,7 +658,7 @@
         case 'shuffle':
           UI.Sound.play('riffle');
           var s = self.seats[e.player];
-          if (s) { s.stack.classList.remove('shuffling'); void s.stack.offsetWidth; s.stack.classList.add('shuffling'); }
+          if (s) UI.again(s.stack, 'shuffling');
           if (e.player !== me) self.say(e.player, 'For luck!', 1000);
           break;
         case 'roundEnd':
@@ -687,7 +667,7 @@
           else { self.mood(e.winner, 'grin', 3000); self.mood(e.loser, 'shock', 3000); self.bounce(e.winner, 'cheer', 1100); }
           break;
         case 'gameOver':
-          self.later(function () { UI.Sound.play(e.winners.indexOf(me) >= 0 ? 'victory' : 'lose'); }, 2600);
+          self.after(2600, function () { UI.Sound.play(e.winners.indexOf(me) >= 0 ? 'victory' : 'lose'); });
           break;
         case 'timeout':
           if (e.player === me) { UI.toast('Too slow: your cards turn over by themselves until you tap your deck.'); UI.Sound.play('nope'); }
@@ -699,12 +679,12 @@
           }
           break;
         case 'timeUp':
-          UI.Sound.play('buzzer');
+          UI.Sound.play('bell');
           UI.buzz(60);
           if (e.level) {
             // the clock above now says what happens next
             v.players.forEach(function (p) { self.mood(p.id, 'shock', 1600); self.say(p.id, 'Level!', 1300); });
-            self.el.clock.classList.remove('beat'); void self.el.clock.offsetWidth; self.el.clock.classList.add('beat');
+            UI.again(self.el.clock, 'beat');
           }
           break;
       }
@@ -807,6 +787,8 @@
     };
   };
 
+  UI.signs = UI.signs || {};
+  UI.signs.stripme = { blurb: 'Pay up, or lose a garment' };   // for its sign on the home screen
   CT.UI.presenters = CT.UI.presenters || {};
   CT.UI.presenters.stripme = StripMeTable;
 })(window.CT);

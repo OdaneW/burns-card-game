@@ -27,6 +27,12 @@ fs.writeFileSync(wrapperPath, wrapper);
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+/* One thing that must be so: said either way, and a miss fails the run. */
+function check(ok, what) {
+  console.log((ok ? '  ok    ' : '  FAIL  ') + what);
+  if (!ok) process.exitCode = 1;
+}
+
 async function open(browser, opts) {
   const ctx = await browser.newContext(Object.assign({ deviceScaleFactor: 2, isMobile: true, hasTouch: true }, opts.ctx));
   const p = await ctx.newPage();
@@ -2126,6 +2132,248 @@ async function playGame(p, tag, want) {
       checks.forEach(c => console.log('  ' + c));
       const errors = [].concat(...pages.map(p => p.errors)).filter(e => !/ERR_INTERNET_DISCONNECTED|Failed to fetch/.test(e));
       console.log('  errors:', errors.length ? errors : 'none');
+    }
+
+    /* Flicking cards: a card flicked up is played from where it was let go, a small or slow
+       lift goes back to the hand, one you may not play explains why, and nothing is left behind. */
+    if (SCENARIO === 'flick') {
+      const p = await open(browser, { ctx: { viewport: { width: 390, height: 844 } }, seed: 11 });
+      const cdp = await p.context().newCDPSession(p);
+      const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+      // where to put a finger on a card: a spot of it that no other card covers
+      const spot = id => p.evaluate(id => {
+        const el = CT.App.table.handEls[id], r = el.getBoundingClientRect();
+        for (let y = r.top + 14; y < r.bottom - 8; y += 9) for (let x = r.left + 8; x < r.right - 6; x += 7) if (document.elementFromPoint(x, y) && document.elementFromPoint(x, y).closest('.hcard') === el) return { x, y };
+        return null;
+      }, id);
+      const drag = async (id, dx, dy, steps, gap) => {
+        const at = await spot(id);
+        await touch('touchStart', at.x, at.y);
+        for (let i = 1; i <= steps; i++) { await touch('touchMove', at.x + dx * i / steps, at.y + dy * i / steps); await sleep(gap); }
+        const mid = await p.evaluate(() => ({ ghosts: document.querySelectorAll('#fx .dragged').length, held: document.querySelectorAll('.hcard.held').length, armed: document.querySelectorAll('.armed').length }));
+        await touch('touchEnd');
+        return mid;
+      };
+      const left = () => p.evaluate(() => ({ dragged: document.querySelectorAll('#fx .dragged').length, held: document.querySelectorAll('.hcard.held').length, sel: CT.App.table.selected }));
+      const state = () => p.evaluate(() => { const v = CT.App.table.v; return { n: v.hand.length, ids: v.hand.map(c => c.id), playable: v.playable || [], canPlay: !!(v.canLead || v.canFollow || v.canPass || v.canPlay), phase: v.phase }; });
+      const until = async (what, fn, ms) => { for (let t = 0; t < (ms || 40000); t += 60) { const v = await p.evaluate(fn); if (v) return v; await sleep(60); } throw new Error('never: ' + what); };
+
+      // Burns
+      await p.tap('[data-play="burns"]'); await sleep(350); await p.tap('#s-deal');
+      const ready = () => { const t = CT.App.table, v = t && t.v; if (v && v.mustDraw && !document.querySelector('.deck.cooling')) t.tapDeck(); if (v && v.canTake) t.take(v.table.find(e => e.card && !e.takenBy).card.id); return v && (v.canLead || v.canFollow) && v.playable.length && v.playable.length < v.hand.length && !Object.keys(t.hidden).length; };
+      await until('a card to follow with', ready);
+      await sleep(700);
+      let s = await state();
+      const id = s.playable[0], not = s.ids.find(x => !s.playable.includes(x));
+      let mid = await drag(id, 6, -34, 8, 40);        // a slow, short lift
+      await sleep(500);
+      check(mid.ghosts === 1 && mid.held === 1 && !mid.armed, 'a lifted card follows the finger');
+      check((await state()).n === s.n && !(await left()).dragged && !(await left()).held, 'let go too soon, it goes back to the hand');
+      await drag(not, 4, -90, 8, 16);
+      await sleep(400);
+      check((await state()).n === s.n && /Follow/.test(await p.textContent('#toast')), 'a card of another suit isn’t played, and says why: ' + (await p.textContent('#toast')).trim());
+      await shot(p, 'flick-1-not-that-one');
+      await drag(id, 60, -5, 6, 16);                  // sideways: nothing
+      check((await state()).n === s.n && !(await left()).dragged, 'sliding sideways plays nothing');
+      const at = await spot(id);
+      await touch('touchStart', at.x, at.y);
+      for (let i = 1; i <= 7; i++) { await touch('touchMove', at.x + i * 4, at.y - i * 14); await sleep(16); }
+      await shot(p, 'flick-2-held');
+      check(await p.evaluate(() => document.querySelectorAll('.armed').length === 1), 'lifted far enough, it glows');
+      await touch('touchEnd');
+      await sleep(60);
+      check((await state()).n === s.n - 1, 'let go, it is played');
+      await sleep(600);
+      const l = await left();
+      check(!l.dragged && !l.held && !l.sel, 'nothing left behind in the hand or in the air');
+      // a quick, short flick counts as well
+      await until('the next card to play', ready);
+      await sleep(700);
+      s = await state();
+      await drag(s.playable[0], 0, -60, 2, 0);       // short of the glow, but fast
+      await sleep(120);
+      check((await state()).n === s.n - 1, 'a quick flick plays too');
+      // tapping still works
+      await until('one more card to play', ready);
+      await sleep(700);
+      s = await state();
+      for (let i = 0; i < 2; i++) { const a = await spot(s.playable[0]); await p.touchscreen.tap(a.x, a.y); await sleep(500); }
+      check((await state()).n === s.n - 1, 'tapping a card twice still plays it');
+      await p.evaluate(() => CT.App.showHome());
+
+      // Donkey
+      await sleep(400);
+      await p.tap('[data-play="donkey"]'); await sleep(350); await p.tap('#s-deal');
+      await until('your turn to pass', () => { const t = CT.App.table, v = t && t.v; return v && v.canPass && !v.canDeclare && !Object.keys(t.hidden).length; });
+      await sleep(500);
+      s = await state();
+      await drag(s.ids[0], 8, -100, 7, 14);
+      await sleep(150);
+      check((await state()).n === s.n - 1, 'Donkey: a flicked card is passed');
+      await sleep(600);
+      check(!(await left()).dragged && !(await left()).held, 'Donkey: nothing left behind');
+      await p.evaluate(() => CT.App.showHome());
+
+      // Bull: along with the ones already picked
+      await sleep(400);
+      await p.tap('[data-play="bull"]'); await sleep(350); await p.tap('#s-deal');
+      await until('your turn in Bull', () => { const t = CT.App.table, v = t && t.v; return v && v.canPlay && (v.openAt == null || t.session.now() >= v.openAt) && !Object.keys(t.hidden).length; }, 90000);
+      await sleep(400);
+      s = await state();
+      const a = await spot(s.ids[2]);
+      await p.touchscreen.tap(a.x, a.y);
+      await sleep(450);
+      check(await p.evaluate(() => CT.App.table.selected.length === 1), 'Bull: one card picked by tapping');
+      await drag(s.ids[5], 0, -110, 7, 14);
+      await sleep(150);
+      check((await state()).n === s.n - 2, 'Bull: a flick plays that card and the one picked');
+      await shot(p, 'flick-3-bull');
+      console.log('  errors:', p.errors.length ? p.errors : 'none');
+    }
+
+    /* Settings: volumes, the table's colour and the card backs, changed at once, kept on the
+       phone, and reachable from a game (which waits meanwhile). */
+    if (SCENARIO === 'look') {
+      const p = await open(browser, { ctx: { viewport: { width: 390, height: 844 } }, seed: 11 });
+      const look = () => p.evaluate(() => ({ table: document.documentElement.dataset.table, back: document.documentElement.dataset.back, board: getComputedStyle(document.body).backgroundColor, bar: (document.querySelector('meta[name="theme-color"]') || {}).content, vol: CT.UI.Sound.volume, music: CT.UI.Music.volume, on: CT.UI.Sound.on, saved: JSON.parse(localStorage.getItem('cardtable.settings.v1') || '{}') }));
+      const start = await look();
+      check(start.table === 'teal' && start.back === 'flame' && start.vol === 1, 'starts as it always was: teal, the flame, full volume');
+      await p.tap('#h-settings');
+      await sleep(600);
+      await shot(p, 'look-1-settings');
+      await p.tap('[data-table-pick="wine"]');
+      await p.tap('[data-back-pick="sea"]');
+      await p.evaluate(() => { const r = document.getElementById('set-sound-v'); r.value = 40; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); const m = document.getElementById('set-music-v'); m.value = 25; m.dispatchEvent(new Event('input', { bubbles: true })); });
+      await sleep(400);
+      await shot(p, 'look-2-changed');
+      let now = await look();
+      check(now.table === 'wine' && now.bar === '#4A1C2A' && now.board !== start.board, 'the table changes colour, and the status bar with it');
+      check(now.back === 'sea' && now.vol === 0.4 && now.music === 0.25, 'card backs and volumes change');
+      await p.tap('[data-mute="sound"]');
+      check(!(await look()).on, 'effects off');
+      await p.tap('[data-mute="sound"]');
+      check((await look()).on, '…and on again');
+      const slide = (id, v) => p.evaluate(([id, v]) => { const r = document.getElementById(id); r.value = v; r.dispatchEvent(new Event('input', { bubbles: true })); }, [id, v]);
+      await slide('set-music-v', 0);
+      check(await p.evaluate(() => !CT.UI.Music.on && document.querySelector('#set-music').classList.contains('muted')), 'music turned right down is off');
+      await p.tap('[data-mute="music"]');
+      check(await p.evaluate(() => CT.UI.Music.on && CT.UI.Music.volume === 0.6 && document.getElementById('set-music-v').value === '60'), 'turned on again, you can hear it');
+      await slide('set-music-v', 25);
+      await p.tap('#overlay .btn[data-close]');
+      await sleep(400);
+      await shot(p, 'look-3-home');
+      await p.reload({ waitUntil: 'domcontentloaded' });
+      await sleep(500);
+      now = await look();
+      check(now.table === 'wine' && now.back === 'sea' && now.vol === 0.4 && now.music === 0.25, 'all kept after closing the app');
+      for (const m of ['burns', 'donkey', 'bull', 'stripme']) {
+        await p.tap(`[data-play="${m}"]`); await sleep(400); await p.tap('#s-deal'); await sleep(3200);
+        await shot(p, 'look-4-' + m);
+        await p.evaluate(() => CT.App.showHome());
+        await sleep(400);
+      }
+      await p.tap('[data-play="burns"]'); await sleep(400); await p.tap('#s-deal'); await sleep(2600);
+      await p.tap('#t-menu'); await sleep(500);
+      await p.tap('#m-settings'); await sleep(500);
+      const clock = await p.evaluate(() => CT.App.session.now());
+      await p.tap('[data-table-pick="teal"]');
+      await sleep(700);
+      check(clock === await p.evaluate(() => CT.App.session.now()), 'the game waits while the settings are open');
+      await p.tap('#overlay .btn[data-close]'); await sleep(400);
+      check(clock < await p.evaluate(() => CT.App.session.now()) && (await look()).table === 'teal', '…and carries on afterwards');
+      // a setting from a newer version, or a broken one, doesn't stop the app
+      await p.evaluate(() => { localStorage.setItem('cardtable.settings.v1', JSON.stringify({ format: 2, table: 'gold', back: 7, soundVolume: 'loud', musicVolume: 900 })); });
+      await p.reload({ waitUntil: 'domcontentloaded' }); await sleep(500);
+      now = await look();
+      check(now.table === 'teal' && now.back === 'flame' && now.vol === 1 && now.music === 1, 'settings it doesn’t know fall back to the usual ones');
+      console.log('  errors:', p.errors.length ? p.errors : 'none');
+    }
+
+    /* The installed app (docs/, over http): the phone's Back button, the screen staying on,
+       and going home the moment a game ends. */
+    if (SCENARIO === 'app') {
+      const http = require('http');
+      const docs = path.join(__dirname, '..', 'docs');
+      const types = { '.html': 'text/html', '.js': 'text/javascript', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+      const web = http.createServer((q, r) => {
+        const f = path.join(docs, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html'));
+        if (!f.startsWith(docs) || !fs.existsSync(f)) { r.statusCode = 404; r.end(); return; }
+        r.setHeader('content-type', types[path.extname(f)] || 'application/octet-stream');
+        r.end(fs.readFileSync(f));
+      });
+      await new Promise(ok => web.listen(0, '127.0.0.1', ok));
+      try {
+        const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+        const p = await ctx.newPage();
+        p.errors = [];
+        p.on('pageerror', e => p.errors.push(e.message));
+        await p.addInitScript(() => {
+          window.__awake = 0;
+          Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: () => { window.__awake++; const l = new EventTarget(); l.release = () => { window.__awake--; l.dispatchEvent(new Event('release')); return Promise.resolve(); }; return Promise.resolve(l); } } });
+        });
+        await p.goto('about:blank');
+        await p.goto('http://127.0.0.1:' + web.address().port + '/', { waitUntil: 'load' });
+        await p.evaluate(() => localStorage.setItem('cardtable.tutorials.v1', JSON.stringify({ burns: 'offered', donkey: 'offered', bull: 'offered', stripme: 'offered' })));
+        await p.reload({ waitUntil: 'load' });
+        await sleep(500);
+        const where = () => p.evaluate(() => CT.App.screen + (CT.App.sheet ? '/' + CT.App.sheet : ''));
+        const back = async () => { await p.evaluate(() => history.back()); await sleep(450); return where(); };
+        await p.tap('[data-play="burns"]'); await sleep(450);
+        check(await where() === 'setup', 'the setup');
+        check(await back() === 'home', 'Back from the setup goes to the games');
+        await p.tap('#h-settings'); await sleep(450);
+        check(await where() === 'home/settings', 'settings open');
+        check(await back() === 'home', 'Back closes the settings');
+        await p.tap('[data-play="burns"]'); await sleep(450);
+        await p.tap('#s-deal'); await sleep(2600);
+        check(await where() === 'table', 'a game');
+        check(await p.evaluate(() => window.__awake) === 1, 'the screen is kept on during it');
+        check(await back() === 'table/menu', 'Back at the table opens the menu, and the game waits');
+        await p.tap('#m-rules'); await sleep(450);
+        check(await where() === 'table/rules', 'the rules');
+        check(await back() === 'table', 'Back closes them');
+        await p.tap('#t-menu'); await sleep(450);
+        await p.tap('#m-home'); await sleep(600);
+        check(await where() === 'home', 'back to the games from the menu');
+        check(await p.evaluate(() => window.__awake) === 0, 'the screen may go off again');
+        // at the games there's nothing left to close: Back leaves the app
+        await p.evaluate(() => { setTimeout(() => history.back(), 0); }); await sleep(700);
+        check(p.url() === 'about:blank', 'Back from the games leaves the app');
+        await p.goForward({ waitUntil: 'load' }).catch(() => {}); await sleep(600);
+        check(await p.evaluate(() => !!document.querySelector('#h-resume')), 'and the game is still there to resume');
+
+        // a game that ends just as you leave the table: counted once, and no result sheet over the games
+        await p.evaluate(() => {
+          const players = [{ id: 'p0', name: 'You', isBot: false }, { id: 'p1', name: 'Mia', isBot: true }];
+          const s = new CT.Session({ modeId: 'burns', players, options: {}, seed: 5 });
+          CT.App.game = { modeId: 'burns', opponents: 1, options: {}, names: ['Mia'] };
+          CT.App.attach(s, false);
+          s.state.phase = 'over'; s.state.winners = ['p0']; s.state.winReason = 'empty';
+          s._changed({ type: 'tick' });
+          CT.App.showHome();
+        });
+        await sleep(3000);
+        check(await where() === 'home', 'no result sheet over the games');
+        check(await p.evaluate(() => (JSON.parse(localStorage.getItem('cardtable.stats.v1')) || {}).burns.played) === 1, 'the game counted, once');
+        console.log('  errors:', p.errors.length ? p.errors : 'none');
+        if (p.errors.length) process.exitCode = 1;
+      } finally { web.close(); }
+    }
+
+    /* "Reduce motion" on: nothing flies, sparks or shakes, and the game plays just the same. */
+    if (SCENARIO === 'reduced') {
+      const p = await open(browser, { ctx: { viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' }, seed: 11, speed: 3 });
+      await p.evaluate(() => {
+        window.__moved = 0;
+        new MutationObserver(l => l.forEach(m => m.addedNodes.forEach(n => { if (n.id === 'sparks' || (n.classList && n.classList.contains('leaving')) || (m.target.id === 'fx')) window.__moved++; }))).observe(document.body, { childList: true, subtree: true });
+      });
+      await p.tap('[data-play="burns"]'); await sleep(200);
+      await p.tap('#s-deal');
+      const v = await playGame(p, 'reduced', ['deal', 'follow', 'reveal', 'result']);
+      console.log('  played through →', v.reason, v.winners);
+      check(await p.evaluate(() => window.__moved) === 0, 'nothing flew, sparked or slid away');
+      check(await p.evaluate(() => CT.App.sheet) === 'result', 'the result shows');
+      console.log('  errors:', p.errors.length ? p.errors : 'none');
     }
 
     if (SCENARIO === 'desktop') {
