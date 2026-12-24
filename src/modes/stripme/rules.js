@@ -451,7 +451,7 @@
   /* One line for the "game in progress" card on the home screen. */
   function describe(state, pid) {
     var me = player(state, pid), them = player(state, other(state, pid));
-    var deck = me ? me.deck.length + ' cards in your deck' : '';
+    var deck = me ? me.deck.length + (me.deck.length === 1 ? ' card' : ' cards') + ' in your deck' : '';
     if (!strip(state)) return 'Quick Play · ' + deck;
     var n = allowed(state);
     return 'Round ' + state.round + ' · ' + deck + ' · garments: you ' + (n - (me ? me.lost : 0)) + ', ' + (them ? them.name : 'them') + ' ' + (n - (them ? them.lost : 0));

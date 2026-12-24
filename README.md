@@ -22,8 +22,17 @@ A phone-first card game with several game modes, played against computer players
 **Play:** https://odanew.github.io/burns-card-game/
 
 To play a card, flick it up onto the table, or tap it twice. **Settings** (the gear on the home screen, and in
-every game's menu) has the volume of the sounds and the music, vibration, five table colours and four card
-backs. The phone's Back button closes what's open or goes back a screen, and the screen stays on during a game.
+every game's menu) has the volume of the sounds and the music, vibration, five table colours, four card
+backs, and two or four suit colours (diamonds blue and clubs green, easier to tell apart at a glance). The
+phone's Back button closes what's open or goes back a screen, and the screen stays on during a game.
+
+Leave a game part-way and it waits for you: each game keeps its own, on the home screen and at the top of its
+setup. The setup also has your record in that game: wins, streaks and everything else it counts. In Burns, tap
+the pile of cards put aside to see the last set, and which cards of each suit have gone.
+
+On a computer, the arrow keys move along your hand and Enter picks a card, then plays it; Esc opens the menu or
+closes what's open. Each game has a key or two of its own (D draws in Burns, B calls Bull, Space turns a card over
+in Strip-Me): How to play lists them.
 
 ## Play with friends online
 
@@ -90,14 +99,14 @@ at the bottom of the menu screen.
 | `src/ui/hand.js` | The cards you hold: the fan, and playing one by tapping it or flicking it up |
 | `src/ui/sound.js` | Sound effects, made live in the browser (no audio files) from soft paper, wood and bell sounds, in tune with the music |
 | `src/ui/music.js` | Background music, composed live in the browser (no audio files) |
-| `src/ui/settings.js` | The settings sheet: volumes, vibration, table colour and card backs |
+| `src/ui/settings.js` | The settings sheet: volumes, vibration, table colour, card backs and suit colours |
 | `src/ui/coach.js` | The tutorial's speech bubble and spotlight, usable by any mode |
 | `src/ui/tutorial.js` | The lesson runner every tutorial uses: steps, waiting for the player, notes held until read, Previous, and extra lessons for rule choices |
 | `src/net/online.js` | The link to the game server: reconnecting, keeping the clock in step, and a remote session the table screens use like a local one |
 | `src/ui/online.js` | Play with friends: creating and joining rooms, the lobby, and the online menu and results |
 | `src/ui/social.js` | Chat and quick reactions in online rooms: the chat panel, the drawn reaction faces, and pop-ups by each player's seat |
 | `src/ui/friends.js` | Friends: your friend code, adding friends (by code, invite link or in a room), the leaderboard and comparing two players |
-| `src/ui/app.js` | Menu, setup screen, sheets, saving and the game loop |
+| `src/ui/app.js` | Menu, setup screen, sheets, your record, saving (a game in progress for each mode), the keyboard and the game loop |
 | `src/ui/styles.css` | Look and layout |
 | `src/shell/body.html` | Page markup, the suit icons and the court cards' drawings |
 | `src/assets/` | Fonts (SIL Open Font License) and app icons |
@@ -113,7 +122,9 @@ at the bottom of the menu screen.
 2. Add a computer player (`bot.js`) and a table screen (`ui.js`), reusing pieces from Burns where they fit:
    `UI.tableMotion(YourTable.prototype)` gives it card flights, timers that stop when you leave and moves that
    wait for the server; `UI.Hand` the fan of cards. Its sign on the home screen takes a few words from
-   `UI.signs.<mode>` and its colours from `.sign[data-mode="<mode>"]` in the styles.
+   `UI.signs.<mode>` and its colours from `.sign[data-mode="<mode>"]` in the styles. Keys for playing on a
+   computer go in the table's `keys` (`{ d: { does: 'draw a card', run: … } }`), and `usesHand` says what Enter
+   does with a card.
 3. Optionally, add an interactive tutorial (`tutorial.js`): lessons for `UI.makeTutorial`, registered in
    `UI.tutorials`. How to play then offers it automatically, and so does Play, once, for someone new to the mode.
    A lesson marked `extra: true` (for a rule choice, like Real Burns) isn't counted: the last note offers it,
@@ -141,7 +152,8 @@ npm run build    # rebuild docs/ and dist/
 
 The table is a wooden one in the yard at night, under one lamp: raised things have a light top edge and show
 their thickness below, sunk things the opposite. Colours, shadows and springs are variables at the top of
-`styles.css`; `[data-table]` and `[data-back]` change the table's colour and the card backs. Everything that
+`styles.css`; `[data-table]`, `[data-back]` and `[data-suits]` change the table's colour, the card backs and the
+suits' colours. Everything that
 moves is skipped when the phone asks for reduced motion, so nothing may depend on an animation finishing.
 The effects are levelled against the music as a phone speaker plays them: card sounds sit just under it, a win
 or a call a little above. Give a new effect in `sound.js` a `gain` that keeps to that.
@@ -162,7 +174,8 @@ To run it locally: `cd server && npm install && npm run dev`, then point the app
 plays through the screens with two phones against the local server (`online-burns` and `online-bull` use three,
 and `online-stripme` plays Strip-Me with one phone on Auto that drops off for a while; `online-chat` and
 `online-chat-tables` try the chat and reactions in the room and at each game's table; `friends` adds friends
-by code, by invite link and in a room, and goes through the leaderboard with three phones).
+by code, by invite link and in a room, and goes through the leaderboard with three phones; `online-gone` is
+what happens when the room or the server isn't there any more).
 `node test/players.test.mjs` tests friend codes and lists, and `node test/stats.test.js` and
 `node test/standings.test.js` the stats each game counts and the leaderboard.
 
@@ -172,5 +185,7 @@ games, bump its `ENGINE_VERSION`, and phones on an older app are asked to update
 Optional tools, which need Playwright with Chromium (`npm i -D playwright && npx playwright install chromium`):
 `npm run ui-test` plays a game through the screen at phone size and saves screenshots to `test/shots/`
 (`node test/ui-run.js <dir> <scenario>` for the others, among them `flick`, `look` for the settings, `reduced`
-for reduced motion and `app` for the installed app and its Back button),
+for reduced motion, `app` for the installed app and its Back button, `resume` for games left part-way and
+finished tables, `keys` for the keyboard, `cards` for the four-colour deck and the cards put aside, and `fit` for
+long names and full tables on small screens),
 and `npm run icons` redraws the app icons from `tools/make-icons.js`.

@@ -1,7 +1,7 @@
 /* ==========================================================================
    SETTINGS — how loud the sounds and the music are, vibration, the colour of
-   the table and the back of the cards. One sheet, from the home screen and
-   from every game's menu. Changes show at once behind it and are kept on this
+   the table, the back of the cards and the colours of the suits. One sheet,
+   from the home screen and from every game's menu. Changes show at once behind it and are kept on this
    phone (app.settings, saved by app.js).
    ========================================================================== */
 (function (CT) {
@@ -22,12 +22,19 @@
     { id: 'sea', name: 'Sea' }
   ];
 
+  /* Four colours: diamonds blue and clubs green, so no two suits look alike at a glance. */
+  var SUITS = [
+    { id: 'two', name: 'Two colours' },
+    { id: 'four', name: 'Four colours' }
+  ];
+
   function pick(list, id) { return list.filter(function (x) { return x.id === id; })[0] || list[0]; }
   function percent(v, fallback) { return typeof v === 'number' && v >= 0 && v <= 100 ? v : fallback; }
 
   var Settings = UI.Settings = {
     TABLES: TABLES,
     BACKS: BACKS,
+    SUITS: SUITS,
 
     /* Put saved settings to work: at the start, and after every change. */
     apply: function (s) {
@@ -39,6 +46,7 @@
       var root = document.documentElement, table = pick(TABLES, s.table), back = pick(BACKS, s.back);
       root.dataset.table = table.id;
       root.dataset.back = back.id;
+      root.dataset.suits = pick(SUITS, s.suits).id;
       // the phone's status bar and the edges of the screen match the table
       var meta = document.querySelector('meta[name="theme-color"]');
       if (meta) meta.setAttribute('content', table.board);
@@ -69,6 +77,9 @@
         }) + '</section>' +
         '<section class="field"><h3 id="set-back-l">Card backs</h3>' + swatches('back', BACKS, pick(BACKS, s.back).id, function (x) {
           return '<i class="card back" data-back="' + x.id + '"></i>';
+        }) + '</section>' +
+        '<section class="field"><h3 id="set-suits-l">Suits</h3>' + swatches('suits', SUITS, pick(SUITS, s.suits).id, function (x) {
+          return '<i class="mini-suits" data-suits="' + x.id + '">' + CT.SUITS.map(function (id) { return '<b data-suit="' + id + '"' + (UI.isRed(id) ? ' class="red"' : '') + '>' + UI.suitSvg(id) + '</b>'; }).join('') + '</i>';
         }) + '</section>' +
         '<button class="btn btn-primary" type="button" data-close>Done</button>', { cls: 'settings', label: 'Settings' });
       app.wireClose(sheet);
@@ -120,8 +131,9 @@
           var b = e.target.closest('.swatch');
           if (!b) return;
           if (b.dataset.tablePick) app.setSetting('table', b.dataset.tablePick);
-          else app.setSetting('back', b.dataset.backPick);
-          UI.Sound.play(b.dataset.tablePick ? 'tap' : 'flip');
+          else if (b.dataset.backPick) app.setSetting('back', b.dataset.backPick);
+          else app.setSetting('suits', b.dataset.suitsPick);
+          UI.Sound.play(b.dataset.backPick ? 'flip' : 'tap');
           box.querySelectorAll('.swatch').forEach(function (x) { x.setAttribute('aria-checked', String(x === b)); });
         });
       });

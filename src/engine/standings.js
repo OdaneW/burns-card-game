@@ -51,13 +51,14 @@
       var rec = all[modeId] || {};
       return (online ? rec.online : rec) || {};
     }
-    var sum = { played: 0, won: 0, bestStreak: 0 };
+    var sum = { played: 0, won: 0, streak: 0, bestStreak: 0 };
     CT.listModes().forEach(function (m) {
       var r = all[m.id];
       r = r && (online ? r.online : r);
       if (!r) return;
       sum.played += num(r.played) || 0;
       sum.won += num(r.won) || 0;
+      sum.streak = Math.max(sum.streak, num(r.streak) || 0);        // (in any one game)
       sum.bestStreak = Math.max(sum.bestStreak, num(r.bestStreak) || 0);
     });
     return sum;
@@ -119,7 +120,7 @@
   /* Every line of the side-by-side comparison for a game: what it ranks by, then the rest. */
   function details(modeId) {
     var list = metrics(modeId);
-    list.splice(3, 0, { id: 'streak', label: 'Current streak', help: 'Wins in a row right now.', fmt: fmt.count,
+    list.splice(3, 0, { id: 'streak', label: 'Current streak', help: 'Wins in a row right now' + (modeId === 'all' ? ', in any one game.' : '.'), fmt: fmt.count,
       get: function (r) { return (num(r.played) || 0) ? num(r.streak) || 0 : null; } });
     list.forEach(function (m) { if (m.id === 'played') m.neutral = true; });   // more games isn't better
     if (modeId === 'all') {

@@ -247,7 +247,7 @@
     $('screen-friends').innerHTML =
       '<header class="setup-head">' +
         '<button class="icon-btn" id="f-back" type="button" aria-label="Back to games">' + UI.icon.back + '</button>' +
-        '<span class="wordmark">FRIENDS</span><span class="spacer"></span>' +
+        '<h1 class="wordmark">FRIENDS</h1><span class="spacer"></span>' +
         '<button class="icon-btn" id="f-refresh" type="button" aria-label="Refresh">' + UI.icon.refresh + '</button>' +
       '</header>' +
       '<div class="setup-body friends-body">' +

@@ -55,12 +55,15 @@ const APP = {
   name: 'Burns Card Game',
   shortName: 'Burns',
   description: 'Follow the suit, draw when you can’t, and be first to empty your hand. A card game with more modes on the way.',
+  // shown with a shared link: most of them are invites to a room, or to be friends
+  invite: 'Four card games for your phone: Burns, Donkey, Bull and Strip-Me. Play with friends online, or against the computer.',
   color: '#0F3E3C'
 };
 
 const p = f => path.join(ROOT, f);
 const read = f => fs.readFileSync(p(f), 'utf8');
 const pkg = JSON.parse(read('package.json'));
+const HOME = (pkg.homepage || '').replace(/\/*$/, '/');   // where docs/ is served
 
 const css = read('src/ui/styles.css');
 const body = read('src/shell/body.html');
@@ -152,6 +155,15 @@ const site = `<!doctype html>
 <title>${APP.name}</title>
 <meta name="description" content="${APP.description}">
 <meta name="theme-color" content="${APP.color}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="${APP.name}">
+<meta property="og:description" content="${APP.invite}">
+<meta property="og:url" content="${HOME}">
+<meta property="og:image" content="${HOME}icons/icon-512.png">
+<meta property="og:image:width" content="512">
+<meta property="og:image:height" content="512">
+<meta property="og:image:alt" content="A flame on a playing card: the ${APP.name} icon">
+<meta name="twitter:card" content="summary">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">

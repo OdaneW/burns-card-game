@@ -105,6 +105,7 @@
       UI.Sound.unlock();
       rejoin.disabled = true;
       rejoin.textContent = 'Joining…';
+      self.asked = true;
       self.connect(self.data.room.code, {});
     });
     var forget = $('o-forget');
@@ -248,18 +249,23 @@
         status: function (s) { self.onStatus(s); }
       }
     });
-    // the first connection failing (no network, server unreachable)
+    // the first connection failing (no network, server unreachable): say so
+    // where it was asked for, or, going back in after a reload, quietly stop
     clearTimeout(this.slowTimer);
     this.slowTimer = setTimeout(function () {
-      if (self.conn && !self.conn.welcomed && self.form) {
-        self.conn.stop();
-        self.conn = null;
-        self.formError('Can’t reach the game server. Check your internet connection and try again.');
-      }
+      if (!self.conn || self.conn.welcomed) return;
+      var text = 'Can’t reach the game server. Check your internet connection and try again.';
+      self.conn.stop();
+      self.conn = null;
+      if (self.form) { self.formError(text); return; }
+      if (self.app.screen === 'home' && !self.app.sheet) self.app.showHome();   // the Rejoin button works again
+      if (self.asked) UI.toast(text, 4000);
+      self.asked = false;
     }, 12000);
   };
 
   Online.prototype.onWelcome = function (msg) {
+    this.asked = false;
     var mine = this.app.engines();
     for (var id in msg.engines) {
       if (mine[id] != null && mine[id] !== msg.engines[id]) {
@@ -337,12 +343,14 @@
     this.conn = null;
     if (msg.code !== 'replaced') { delete this.data.room; this.store(); }
     this.endOnline();
-    var self = this, app = this.app;
-    var sheet = app.openSheet('confirm', '<div class="sheet-head"><h2>' + (msg.code === 'no-room' ? 'That room has closed' : 'Left the room') + '</h2></div>' +
+    this.asked = false;
+    // from the room or its table, back to the games first, so that however this
+    // is closed (Back, Esc) you land somewhere; a game of your own stays as it is
+    var app = this.app, mine = app.screen !== 'home' && app.screen !== 'lobby' && !(app.screen === 'table' && !app.session);
+    if (!mine) app.showHome();
+    app.wireClose(app.openSheet('confirm', '<div class="sheet-head"><h2>' + (msg.code === 'no-room' ? 'That room has closed' : 'Left the room') + '</h2></div>' +
       '<p class="sheet-text">' + esc(text) + '</p>' +
-      '<button class="btn btn-primary" type="button" id="o-ok">Back to games</button>', { label: 'Online room', center: true });
-    $('o-ok').addEventListener('click', function () { app.closeSheet(true); self.app.showHome(); });
-    if (sheet) try { $('o-ok').focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+      '<button class="btn btn-primary" type="button" data-close>' + (mine ? 'OK' : 'Back to games') + '</button>', { label: 'Online room', center: true }));
   };
 
   Online.prototype.onStatus = function (s) {
@@ -464,7 +472,7 @@
     $('screen-lobby').innerHTML =
       '<header class="setup-head lobby-head">' +
         '<button class="icon-btn" id="l-back" type="button" aria-label="Leave the room">' + UI.icon.back + '</button>' +
-        '<span class="wordmark">ROOM</span><span class="spacer"></span>' +
+        '<h1 class="wordmark">ROOM</h1><span class="spacer"></span>' +
         this.social.buttonHtml('l-chat') +
         '<span class="net-dot ' + (this.conn && this.conn.isOpen() ? 'on' : 'off') + '" id="l-net" title="Connection"></span>' +
       '</header>' +

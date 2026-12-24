@@ -458,7 +458,7 @@
       e.preventDefault();
       self.sendText();
     });
-    panel.addEventListener('keydown', function (e) { if (e.key === 'Escape') self.close(); });
+    panel.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); self.close(); } });
     // the on-screen keyboard: keep the panel above it
     var vv = window.visualViewport;
     if (vv) {

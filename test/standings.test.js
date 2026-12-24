@@ -46,14 +46,21 @@ test('online games are also kept on their own; an old record (wins and Flushes o
     online: { played: 1, won: 0, streak: 0, bestStreak: 0, sets: 1 } });
 });
 
+test('every game together: the current streak is the longest one running, not nought', () => {
+  const all = { burns: { played: 4, won: 3, streak: 1, bestStreak: 2 }, bull: { played: 6, won: 5, streak: 3, bestStreak: 3, online: { played: 1, won: 1, streak: 1, bestStreak: 1 } } };
+  const line = online => S.details('all').filter(m => m.id === 'streak')[0].get(S.recordFor(all, 'all', online), all, online);
+  eq(line(false), 3);
+  eq(line(true), 1);
+});
+
 test('every game together: games and wins added, the best streak in any one game; online only too', () => {
   const all = {
     burns: { played: 10, won: 4, bestStreak: 3, online: { played: 2, won: 2, bestStreak: 2 } },
     bull: { played: 5, won: 1, bestStreak: 1 },
     retired: { played: 99, won: 99 }          // a game this version doesn't have
   };
-  eq(S.recordFor(all, 'all', false), { played: 15, won: 5, bestStreak: 3 });
-  eq(S.recordFor(all, 'all', true), { played: 2, won: 2, bestStreak: 2 });
+  eq(S.recordFor(all, 'all', false), { played: 15, won: 5, streak: 0, bestStreak: 3 });
+  eq(S.recordFor(all, 'all', true), { played: 2, won: 2, streak: 0, bestStreak: 2 });
   eq(S.recordFor(all, 'bull', true), {}, 'no online Bull yet');
   eq(S.recordFor(undefined, 'burns', false), {});
 });
