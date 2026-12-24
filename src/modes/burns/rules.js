@@ -852,7 +852,7 @@
       { title: 'The deal', text: 'Everyone gets 4 cards from a standard 52-card deck. One more card is turned face up. Its suit must be followed in the first set.' },
       { title: 'Flush', text: flushText },
       { title: 'Playing a set', text: 'Everyone plays one card of the suit in play. Cards stay hidden until everyone has played, then they are revealed together.' },
-      { title: 'Winning a set', text: 'The highest card wins the set. Cards rank 2 (low) up to 10, Jack, Queen, King and Ace (high). The cards are put aside and the winner leads the next set with any card they like. ' + leadText },
+      { title: 'Winning a set', text: 'The highest card wins the set. Cards rank 2 (low) up to 10, Jack, Queen, King and Ace (high). The cards are put aside and the winner leads the next set with any card they like. ' + leadText + ' Tap the pile put aside to see which cards have gone.' },
       { title: 'Drawing', text: 'Before you play, you may draw from the deck to look for a better card of the suit, but every card you draw stays in your hand. If you don’t have the suit, you must draw until one turns up; then play it or keep drawing. Everyone draws at the same time, with a short pause between draws. The leader doesn’t draw.' },
       { title: 'Deck empty', text: 'If the deck runs out before you have a card of the suit, take one card from the set into your hand instead and sit out that set. The card still counts for whoever played it. You have 10 seconds to choose, and each card can only be taken once. If you don’t choose in time, a card is picked for you at random.' },
       { title: 'Time limit', text: 'The leader has ' + secs + ' seconds to lead, then everyone has ' + secs + ' seconds to play. When time runs out, a random card of the suit is played for anyone still deciding. If they have none, they draw until one turns up and it is played.' },
@@ -868,9 +868,10 @@
   function describe(state, pid) {
     var me = player(state, pid);
     if (state.phase === 'lost' || state.phase === 'penalty') return 'Real Burns · the penalty round';
-    var you = isOut(state, pid) ? 'you’re out and safe' : 'you hold ' + (me ? me.hand.length : 0) + ' cards';
+    var n = me ? me.hand.length : 0, others = state.players.length - 1;
+    var you = isOut(state, pid) ? 'you’re out and safe' : 'you hold ' + n + (n === 1 ? ' card' : ' cards');
     return (realOn(state) ? 'Real Burns · ' : '') + (state.setNo ? 'Set ' + state.setNo : 'Just dealt') + ' · ' + you +
-      ' · ' + (state.players.length - 1) + ' opponents';
+      ' · ' + others + (others === 1 ? ' opponent' : ' opponents');
   }
 
   /* Stats each player collects (CT.tally): sets won, Flushes, and in Real

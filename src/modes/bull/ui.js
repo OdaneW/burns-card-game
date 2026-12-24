@@ -96,12 +96,12 @@
     this.root.innerHTML =
       '<header class="topbar">' +
         '<button class="icon-btn" id="b-menu" type="button" aria-label="Game menu">' + UI.icon.menu + '</button>' +
-        '<span class="wordmark">BULL</span>' +
+        '<h1 class="wordmark">BULL</h1>' +
         '<span class="spacer"></span>' +
         '<button class="icon-btn" id="b-music" type="button"></button>' +
         '<button class="icon-btn" id="b-sound" type="button"></button>' +
       '</header>' +
-      '<div class="bl-table" id="b-table">' +
+      '<div class="bl-table" id="b-table" data-seats="' + v.players.length + '">' +
         '<div class="bl-felt" aria-hidden="true"></div>' +
         '<div class="bl-center" id="b-center">' +
           // the last play, big: who played, and what they claim it is
@@ -193,7 +193,7 @@
     });
     this.el.play.addEventListener('click', function () { self.play(); });
     // called on the press: a moment can decide whether the window is still open
-    this.el.bull.addEventListener('pointerdown', function (e) { e.preventDefault(); self.callBull(); });
+    this.el.bull.addEventListener('pointerdown', function (e) { if (e.button) return; e.preventDefault(); self.callBull(); });
     this.el.bull.addEventListener('keydown', function (e) {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); self.callBull(); }
     });
@@ -439,7 +439,7 @@
         return { main: main, sub: '' };
       }
       case 'lastcall':
-        if (last.by === me) return { main: 'That was your last card! <span class="hl">Will anyone call Bull?</span>', sub: 'If nobody does, you win.' };
+        if (last.by === me) return { main: (last.n === 1 ? 'That was your last card!' : 'Those were your last cards!') + ' <span class="hl">Will anyone call Bull?</span>', sub: 'If nobody does, you win.' };
         return { main: '<span class="hl">' + this.name(last.by) + ' played their last ' + (last.n === 1 ? 'card' : 'cards') + '!</span>' + timer, sub: 'Call Bull now, or ' + this.name(last.by) + ' wins.' };
       case 'reveal': {
         var who = r.challenger === me ? 'You called' : this.name(r.challenger) + ' called';
@@ -631,6 +631,12 @@
         else if (res.code === 'phase' || res.code === 'nothing') UI.toast('Too late: ' + UI.esc(res.message.charAt(0).toLowerCase() + res.message.slice(1)));
       }
     });
+  };
+
+  BullTable.prototype.usesHand = 'pick a card, or put it back';
+  BullTable.prototype.keys = {
+    p: { does: 'play the cards you’ve picked', run: function () { this.play(); } },
+    b: { does: 'call Bull', run: function () { this.callBull(); } }
   };
 
   /* ---------- sounds and notices ---------- */

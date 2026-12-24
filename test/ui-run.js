@@ -357,7 +357,7 @@ async function playGame(p, tag, want) {
       const finalText = await p.evaluate(() => document.querySelector('.coach-title').textContent);
       await p.tap('[data-act="home"]');
       await sleep(400);
-      const after = await p.evaluate(() => ({ screen: CT.App.screen, tutorial: !!CT.App.tutorial, save: !!localStorage.getItem('cardtable.save.v1') }));
+      const after = await p.evaluate(() => ({ screen: CT.App.screen, tutorial: !!CT.App.tutorial, save: Object.keys(localStorage).some(k => /^cardtable\.save\./.test(k)) }));
       console.log('  steps:', seen.join(' '));
       checks.forEach(c => console.log('  ' + c));
       const notes = await p.evaluate(() => window.__tut.map((e, i, a) => Object.assign({}, e, { shown: a[i + 1] ? Math.round(a[i + 1].t - e.t) : null })));
@@ -581,7 +581,7 @@ async function playGame(p, tag, want) {
       await p.tap('[data-act="play"]');
       await sleep(400);
       const after = await p.evaluate(() => ({ screen: CT.App.screen, setup: (document.querySelector('#screen-setup .wordmark') || {}).textContent,
-        tutorial: !!CT.App.tutorial, save: !!localStorage.getItem('cardtable.save.v1'), stats: localStorage.getItem('cardtable.stats.v1') }));
+        tutorial: !!CT.App.tutorial, save: Object.keys(localStorage).some(k => /^cardtable\.save\./.test(k)), stats: localStorage.getItem('cardtable.stats.v1') }));
       console.log('  steps:', seen.join(' '));
       checks.forEach(c => console.log('  ' + c));
       const notes = await p.evaluate(() => window.__tut.map((e, i, a) => Object.assign({}, e, { shown: a[i + 1] ? Math.round(a[i + 1].t - e.t) : null })));
@@ -685,7 +685,7 @@ async function playGame(p, tag, want) {
       await p.tap('[data-act="play"]');
       await sleep(400);
       const after = await p.evaluate(() => ({ screen: CT.App.screen, setup: (document.querySelector('#screen-setup .wordmark') || {}).textContent,
-        tutorial: !!CT.App.tutorial, save: !!localStorage.getItem('cardtable.save.v1'), stats: localStorage.getItem('cardtable.stats.v1'),
+        tutorial: !!CT.App.tutorial, save: Object.keys(localStorage).some(k => /^cardtable\.save\./.test(k)), stats: localStorage.getItem('cardtable.stats.v1'),
         auto: localStorage.getItem('cardtable.stripme.auto') }));
       console.log('  steps:', seen.join(' '));
       checks.forEach(c => console.log('  ' + c));
@@ -1778,7 +1778,7 @@ async function playGame(p, tag, want) {
       st = await state();
       checks.push('…Previous → L' + (st.lesson + 1) + '-S' + (st.step + 1) + ' "' + st.label + '", final = ' + st.final);
       await p.tap('.coach-skip'); await sleep(400);
-      const after = await p.evaluate(() => ({ screen: CT.App.screen, tutorial: !!CT.App.tutorial, save: !!localStorage.getItem('cardtable.save.v1'), stats: localStorage.getItem('cardtable.stats.v1') }));
+      const after = await p.evaluate(() => ({ screen: CT.App.screen, tutorial: !!CT.App.tutorial, save: Object.keys(localStorage).some(k => /^cardtable\.save\./.test(k)), stats: localStorage.getItem('cardtable.stats.v1') }));
       console.log('  steps:', seen.join(' '));
       checks.forEach(c => console.log('  ' + c));
       const notes = await p.evaluate(() => window.__tut.map((e, i, a) => Object.assign({}, e, { shown: a[i + 1] ? Math.round(a[i + 1].t - e.t) : null })));
@@ -1871,7 +1871,7 @@ async function playGame(p, tag, want) {
       const finalText = await p.evaluate(() => document.querySelector('.coach-title').textContent);
       await p.tap('[data-act="home"]');
       await sleep(400);
-      const after = await p.evaluate(() => ({ screen: CT.App.screen, tutorial: !!CT.App.tutorial, save: !!localStorage.getItem('cardtable.save.v1') }));
+      const after = await p.evaluate(() => ({ screen: CT.App.screen, tutorial: !!CT.App.tutorial, save: Object.keys(localStorage).some(k => /^cardtable\.save\./.test(k)) }));
       console.log('  steps:', seen.join(' '));
       checks.forEach(c => console.log('  ' + c));
       // Notes that left on their own must have stayed up for their reading time.
@@ -2376,6 +2376,264 @@ async function playGame(p, tag, want) {
       console.log('  errors:', p.errors.length ? p.errors : 'none');
     }
 
+    /* Games left part-way: each keeps its own place, a choice on one game's setup
+       stays with that game, and a finished table always has a way on. */
+    if (SCENARIO === 'resume') {
+      const stats = { burns: { played: 4, won: 2, streak: 1, bestStreak: 1, sets: 9, online: { played: 1, won: 1, streak: 1, bestStreak: 1 } } };
+      const p = await open(browser, { ctx: { viewport: { width: 390, height: 844 } }, seed: 11, storage: { 'cardtable.stats.v1': stats } });
+      const cards = () => p.evaluate(() => [...document.querySelectorAll('.going .resume')].map(e => e.querySelector('p').firstChild.textContent));
+      const settings = () => p.evaluate(() => JSON.parse(localStorage.getItem('cardtable.settings.v1') || '{}'));
+      const at = () => p.evaluate(() => CT.App.screen + (CT.App.sheet ? '/' + CT.App.sheet : ''));
+      // one game's setup, then another's: only the second one changes
+      await p.tap('[data-play="burns"]'); await sleep(350);
+      await p.tap('#s-back'); await sleep(350);
+      await p.tap('[data-play="bull"]'); await sleep(350);
+      await p.tap('[data-opp="5"]'); await p.tap('[data-opt="turnTime"][data-val="15"]'); await sleep(100);
+      let set = await settings();
+      check(set.bull && set.bull.opponents === 5 && set.bull.options.turnTime === '15' && !set.burns, 'a choice for Bull is only for Bull');
+      // two games left part-way
+      await p.tap('#s-deal'); await sleep(900);
+      await p.tap('#b-menu'); await sleep(350); await p.tap('#m-home'); await sleep(400);
+      await p.tap('[data-play="burns"]'); await sleep(350); await p.tap('#s-deal'); await sleep(2700);
+      const mine = await p.evaluate(() => CT.App.table.v.hand.map(c => c.id).sort().join());
+      await p.tap('#t-menu'); await sleep(350); await p.tap('#m-home'); await sleep(450);
+      check(JSON.stringify(await cards()) === '["Burns in progress","Bull in progress"]', 'both are there to resume, the latest first: ' + JSON.stringify(await cards()));
+      await shot(p, 'resume-1-home');
+      await p.tap('[data-resume="bull"]'); await sleep(500);
+      check(await p.evaluate(() => CT.App.session.mode.id === 'bull' && CT.App.table.v.players.length === 6), 'Bull is resumed, all six of them');
+      await p.tap('#b-menu'); await sleep(350); await p.tap('#m-home'); await sleep(400);
+      // its setup offers it too, and says what dealing would do
+      await p.tap('[data-play="burns"]'); await sleep(400);
+      check(/Deal a new game/.test(await p.textContent('#s-deal')) && /ends the game in progress/.test(await p.textContent('.setup-foot')), 'the setup says a new deal ends the game in progress');
+      await shot(p, 'resume-2-setup');
+      await p.tap('#s-record'); await sleep(450);
+      const rec = await p.evaluate(() => [...document.querySelectorAll('.sheet .vs tbody tr')].map(r => [...r.children].map(c => c.textContent.trim()).join('|')));
+      check(rec[0] === 'Wins|2|1' && rec.some(r => r === 'Sets won|9|0'), 'your record in it, online games on their own: ' + rec.slice(0, 3).join(' · '));
+      await shot(p, 'resume-3-record');
+      await p.tap('#overlay .btn[data-close]'); await sleep(350);
+      await p.tap('#s-resume'); await sleep(500);
+      check(await p.evaluate(() => CT.App.table.v.hand.map(c => c.id).sort().join()) === mine, 'Burns is resumed with the same cards');
+      // it ends: only that one is done with, and there's a way on from the table
+      await p.evaluate(() => { const s = CT.App.session; s.state.phase = 'over'; s.state.winners = ['p0']; s.state.winReason = 'empty'; s.state.players[0].hand = []; s._changed({}); });
+      await sleep(700);
+      check(await at() === 'table/result' && /2 wins in a row/.test(await p.textContent('.result-form')), 'the result, with how you’re doing: ' + await p.textContent('.result-form'));
+      await shot(p, 'resume-4-result');
+      check(await p.evaluate(() => !localStorage.getItem('cardtable.save.v2.burns') && !!localStorage.getItem('cardtable.save.v2.bull')), 'the finished game isn’t kept; Bull still is');
+      await p.tap('#r-table'); await sleep(400);
+      check(!!(await p.$('.next-row #n-again')) && !!(await p.$('.next-row #n-result')), 'the finished table offers another game, and the result again');
+      await shot(p, 'resume-5-finished');
+      await p.tap('#t-menu'); await sleep(350);
+      check(/^Back to the table/.test(await p.textContent('.menu-list')) && /Play again/.test(await p.textContent('#m-new')), 'its menu knows it’s over');
+      await p.tap('#overlay .btn[data-close]'); await sleep(350);
+      await p.tap('#n-result'); await sleep(400);
+      check(await at() === 'table/result' && await p.evaluate(() => JSON.parse(localStorage.getItem('cardtable.stats.v1')).burns.played) === 5, 'the result again, and the game counted once');
+      await p.tap('#r-table'); await sleep(350); await p.tap('#n-again'); await sleep(500);
+      check(await p.evaluate(() => CT.App.session.state.phase === 'dealing' && !document.querySelector('.next-row')), 'and another game is dealt');
+      // a game saved by a version that kept only one
+      await p.evaluate(() => { CT.App.showHome(); const k = 'cardtable.save.v2.burns', v = localStorage.getItem(k); CT.App.session = null; localStorage.clear(); localStorage.setItem('cardtable.save.v1', v); });
+      await p.reload({ waitUntil: 'domcontentloaded' }); await sleep(500);
+      check(JSON.stringify(await cards()) === '["Burns in progress"]' && await p.evaluate(() => !localStorage.getItem('cardtable.save.v1')), 'a game saved before the update is still there');
+      await p.tap('#h-resume'); await sleep(500);
+      check(await p.evaluate(() => CT.App.session.mode.id === 'burns'), '…and resumes');
+      console.log('  errors:', p.errors.length ? p.errors : 'none');
+      if (p.errors.length) process.exitCode = 1;
+    }
+
+    /* A mouse and keyboard: moving along the hand and playing, each table's own keys,
+       sheets that keep the focus and give it back, and a right-click that isn't a move. */
+    if (SCENARIO === 'keys') {
+      const p = await open(browser, { ctx: { viewport: { width: 1280, height: 820 }, isMobile: false, hasTouch: false, deviceScaleFactor: 1 }, seed: 11, speed: 2 });
+      const v = f => p.evaluate(f);
+      const until = async (what, fn, ms) => { for (let t = 0; t < (ms || 30000); t += 60) { if (await p.evaluate(fn)) return; await sleep(60); } throw new Error('never: ' + what); };
+      await p.focus('#h-settings'); await p.keyboard.press('Enter'); await sleep(500);
+      const out = new Set();
+      for (let i = 0; i < 22; i++) { await p.keyboard.press('Tab'); out.add(await v(() => { const a = document.activeElement; return a === document.body || !!a.closest('#overlay'); })); }
+      check(!out.has(false), 'Tab stays inside an open sheet');
+      await p.keyboard.press('Escape'); await sleep(300);
+      check(await v(() => !CT.App.sheet && document.activeElement.id === 'h-settings'), 'Esc closes it, and the focus is back where it was');
+      await v(() => CT.App.openRules('burns', {})); await sleep(400);
+      check(/Keyboard/.test(await p.textContent('.rules')) && /draw a card/.test(await p.textContent('.keys')), 'How to play lists the keys');
+      await v(() => { document.querySelector('.sheet').scrollTop = 1e4; }); await shot(p, 'keys-1-rules');
+      await p.keyboard.press('Escape'); await sleep(300);
+      // Burns: D draws, a right-click doesn't, the arrows and Enter play a card
+      await v(() => CT.App.startGame('burns', { opponents: 1, options: {} }));
+      await until('a draw', () => { const t = CT.App.table; return t.v.canDraw && !Object.keys(t.hidden).length; });
+      const n = () => v(() => CT.App.table.v.hand.length);
+      let was = await n();
+      await p.click('#t-deck', { button: 'right' }); await sleep(120);
+      check(await n() === was, 'a right-click on the deck draws nothing');
+      await p.keyboard.press('d'); await sleep(120);
+      check(await n() === was + 1, 'D draws a card');
+      await until('a card to play', () => { const t = CT.App.table; if (t.v.mustDraw && !document.querySelector('.deck.cooling')) t.tapDeck(); return (t.v.canLead || t.v.canFollow) && !Object.keys(t.hidden).length; });
+      await sleep(300);
+      was = await n();
+      await v(() => document.activeElement.blur());
+      await p.keyboard.press('ArrowRight'); await sleep(80);
+      check(await v(() => document.activeElement.classList.contains('playable')), 'the arrows start from a card that can be played');
+      await shot(p, 'keys-2-card');
+      await p.keyboard.press('Enter'); await sleep(120);
+      check(await v(() => !!CT.App.table.selected), 'Enter picks it');
+      await p.keyboard.press('Enter'); await sleep(200);
+      check(await n() === was - 1, '…and plays it');
+      // with the deck empty and none of the suit, a card is taken from the set
+      await v(() => {
+        CT.App.startGame('burns', { opponents: 1, options: {} });
+        const s = CT.App.session, st = s.state, C = id => ({ id, rank: id.slice(0, -1), suit: id.slice(-1) });
+        Object.assign(st, { phase: 'lead', setNo: 3, leader: 'p1', starter: null, deck: [], phaseEndsAt: null, turnEndsAt: null });
+        st.players[0].hand = [C('2S'), C('9C')]; st.players[1].hand = [C('KH'), C('3D')]; s._changed({});
+      });
+      await until('a card to take', () => CT.App.table.v.canTake);
+      await sleep(400);
+      await p.keyboard.press('ArrowRight'); await sleep(60);
+      const label = await v(() => document.activeElement.getAttribute('aria-label'));
+      await p.keyboard.press('Enter'); await sleep(200);
+      check(/^Take the /.test(label) && await n() === 3, 'the arrows and Enter take a card from the set: “' + label + '”');
+      await p.keyboard.press('Escape'); await sleep(350);
+      check(await v(() => CT.App.sheet) === 'menu', 'Esc at the table opens the menu');
+      await p.keyboard.press('Escape'); await sleep(300);
+      check(!(await v(() => CT.App.sheet)), '…and closes it');
+      // Strip-Me: the space bar turns a card over
+      await v(() => CT.App.startGame('stripme', { opponents: 1, options: {} }));
+      await until('your turn', () => CT.App.table.v.canPlay);
+      was = await v(() => CT.App.table.v.plays);
+      await p.keyboard.press(' '); await sleep(80);
+      check(await v(() => CT.App.table.v.plays) > was, 'Space turns a card over in Strip-Me');
+      // Bull: P plays what's picked
+      await v(() => CT.App.startGame('bull', { opponents: 2, options: {} }));
+      await until('your turn in Bull', () => { const t = CT.App.table, v = t.v; return v.canPlay && (v.openAt == null || t.session.now() >= v.openAt) && !Object.keys(t.hidden).length; }, 40000);
+      was = await n();
+      await v(() => document.activeElement.blur());
+      await p.keyboard.press('ArrowRight'); await p.keyboard.press('Enter'); await sleep(80);
+      await p.keyboard.press('p'); await sleep(200);
+      check(await n() === was - 1, 'P plays the card picked in Bull');
+      console.log('  errors:', p.errors.length ? p.errors : 'none');
+      if (p.errors.length) process.exitCode = 1;
+    }
+
+    /* The four-colour deck, and the cards put aside in Burns. */
+    if (SCENARIO === 'cards') {
+      const p = await open(browser, { ctx: { viewport: { width: 390, height: 844 } }, seed: 11, speed: 3 });
+      const ink = () => p.evaluate(() => { const o = {}; 'SHCD'.split('').forEach(s => { const c = CT.UI.makeCard({ id: '7' + s, rank: '7', suit: s }); document.body.appendChild(c); o[s] = getComputedStyle(c).color; c.remove(); }); return o; });
+      let c = await ink();
+      check(c.S === c.C && c.H === c.D && c.S !== c.H, 'two colours to begin with');
+      await p.tap('#h-settings'); await sleep(500);
+      await p.evaluate(() => document.querySelector('[data-suits-pick="four"]').scrollIntoView());
+      await p.tap('[data-suits-pick="four"]'); await sleep(200);
+      c = await ink();
+      check(new Set(Object.values(c)).size === 4, 'four colours: no two suits alike');
+      await shot(p, 'cards-1-settings');
+      await p.reload({ waitUntil: 'domcontentloaded' }); await sleep(500);
+      check(new Set(Object.values(await ink())).size === 4, 'kept after closing the app');
+      await p.evaluate(() => CT.App.startGame('burns', { opponents: 3, options: { real: 'on' } })); await sleep(900);
+      await p.tap('#t-aside'); await sleep(200);
+      check(!(await p.evaluate(() => CT.App.sheet)) && /Nothing put aside yet/.test(await p.textContent('#toast')), 'an empty pile says what it’s for');
+      // on to a set or two later
+      for (let i = 0; i < 900; i++) {
+        const v = await p.evaluate(() => { const t = CT.App.table, v = t.v; if (v.setNo > 2 && v.phase === 'follow') return true; if (!t.sending) { if (v.canLead || v.canFollow) t.play(v.playable[0]); else if (v.mustDraw && !document.querySelector('.deck.cooling')) t.tapDeck(); else if (v.canTake) t.take(v.table.find(e => e.card && !e.takenBy).card.id); } return v.phase === 'over' || v.phase === 'penalty'; });
+        if (v) break;
+        await sleep(50);
+      }
+      await p.tap('#t-aside'); await sleep(500);
+      const gone = await p.evaluate(() => ({ crossed: document.querySelectorAll('.aside-grid .gone').length, ringed: document.querySelectorAll('.aside-grid .mine').length, cells: document.querySelectorAll('.aside-grid i').length,
+        aside: CT.App.table.v.discard.length, seen: CT.App.table.v.table.filter(e => e.card && !e.takenBy).length, hand: CT.App.table.v.hand.length, set: (document.querySelector('.aside-sheet h3') || {}).textContent, won: document.querySelectorAll('.aside-set .won').length }));
+      check(gone.cells === 52 && gone.crossed === gone.aside + gone.seen && gone.ringed === gone.hand, 'the cards gone and the ones you hold: ' + JSON.stringify(gone));
+      check(/^Set \d/.test(gone.set) && gone.won === 1, 'the last set, and who won it');
+      await shot(p, 'cards-2-aside');
+      await p.tap('#overlay .btn[data-close]'); await sleep(300);
+      // the penalty round counts slaps by red and black, so it stays in two colours
+      const pen = await p.evaluate(() => { const o = {}; 'HD'.split('').forEach(s => { const c = CT.UI.makeCard({ id: '7' + s, rank: '7', suit: s }); document.getElementById('t-pen').appendChild(c); o[s] = getComputedStyle(c).color; c.remove(); }); return o; });
+      check(pen.H === pen.D, 'red is red in the penalty round');
+      console.log('  errors:', p.errors.length ? p.errors : 'none');
+      if (p.errors.length) process.exitCode = 1;
+    }
+
+    /* Long names and full tables on small screens: nothing runs off a sheet, or under a seat. */
+    if (SCENARIO === 'fit') {
+      const p = await open(browser, { ctx: { viewport: { width: 360, height: 640 } }, seed: 7 });
+      for (const [mode, n] of [['burns', 5], ['donkey', 3], ['bull', 5], ['stripme', 1]]) {
+        await p.evaluate(([mode, n]) => {
+          const names = ['Christopher', 'WWWWWWWWWWWWWWWW', 'Bartholomew Jone', 'Mia', 'Dex'].slice(0, n);
+          CT.App.startGame(mode, { opponents: n, options: CT.resolveOptions(CT.getMode(mode).options, {}), names });
+          const s = CT.App.session, st = s.state; st.phase = 'over'; st.winners = [n > 1 ? 'p2' : 'p1'];
+          if (mode === 'burns') { st.winReason = 'empty'; st.setNo = 4; }
+          if (mode === 'donkey') { st.players[1].letters = 6; st.standings = ['p2', 'p0', 'p3', 'p1']; }
+          if (mode === 'stripme') { st.players[0].lost = 3; st.result = { round: 3, winner: 'p1', loser: 'p0', garment: 3, plays: 90, final: true, how: 'out', counts: { p0: 40, p1: 0 } }; }
+          s._changed({}); CT.App.table.overShown = true; CT.App.showResult(CT.App.table.v);
+        }, [mode, n]);
+        await sleep(1500);
+        const wide = await p.evaluate(() => { const s = document.querySelector('.sheet.result'), w = s.getBoundingClientRect(); const out = [...s.querySelectorAll('*')].filter(e => { const r = e.getBoundingClientRect(); return r.width && r.right > w.right + 1; }).map(e => e.className || e.tagName); return { sideways: s.scrollWidth - s.clientWidth, out: out.slice(0, 3) }; });
+        check(wide.sideways <= 0 && !wide.out.length, mode + ': long names stay inside the result ' + (wide.out.length ? JSON.stringify(wide) : ''));
+        await shot(p, 'fit-result-' + mode);
+        await p.evaluate(() => { CT.App.closeSheet(true); CT.App.showHome(); });
+      }
+      for (const [w, h] of [[360, 640], [390, 844]]) {
+        await p.setViewportSize({ width: w, height: h });
+        for (const n of [4, 5, 6]) {
+          await p.evaluate(n => CT.App.startGame('bull', { opponents: n - 1, options: {} }), n); await sleep(300);
+          const under = await p.evaluate(async n => {
+            const s = CT.App.session, st = s.state, out = []; s.pause();
+            const over = (parts, what) => { const seats = [...document.querySelectorAll('.bl-seat .plate')].map(e => e.getBoundingClientRect());
+              document.querySelectorAll(parts).forEach(e => { if (getComputedStyle(e).visibility === 'hidden') return; const g = document.createRange(); g.selectNodeContents(e); const q = (/rank|cards|stamp/.test(e.className) ? e : g).getBoundingClientRect(); if (q.width && seats.some(r => Math.min(r.right, q.right) - Math.max(r.left, q.left) > 1 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > 1)) out.push(what + ' ' + e.className); }); };
+            const pile = no => [{ by: 'p2', rank: 11, no, cards: ['2S', '3S', '4S', '5S'].map(i => ({ id: i, rank: i[0], suit: 'S' })) }];
+            Object.assign(st, { phase: 'play', rank: 12, turn: 'p0', openAt: 0, turnEndsAt: null, plays: 50, last: { by: 'p2', rank: 11, n: 3, at: 0, no: 50 }, pile: pile(50) });
+            s._changed({}); await new Promise(r => setTimeout(r, 520)); over('.bl-claim .who, .bl-claim .what, .bl-rank, .bl-turn, .bl-now .lbl, .bl-pilecount', 'the claim:');
+            Object.assign(st, { phase: 'reveal', last: null, reveal: { challenger: 'p1', accused: 'p2', rank: 'Q', n: 4, cards: pile(51)[0].cards, lie: true, taker: 'p2', count: 9, wasLast: false, no: 51 } });
+            s._changed({}); await new Promise(r => setTimeout(r, 1500)); over('.bl-reveal-head, .bl-reveal-cards, .bl-stamp', 'the call:');
+            return out;
+          }, n);
+          check(!under.length, 'Bull, ' + n + ' players at ' + w + '×' + h + ': the middle keeps clear of the seats ' + under.join(', '));
+          if (n === 6) await shot(p, 'fit-bull-6-' + w);
+        }
+      }
+      console.log('  errors:', p.errors.length ? p.errors : 'none');
+      if (p.errors.length) process.exitCode = 1;
+    }
+
+    /* When the room or the server isn't there any more (run the server locally, as above). */
+    if (SCENARIO === 'online-gone') {
+      const server = process.env.SERVER || 'ws://127.0.0.1:8787';
+      const at = p => p.evaluate(() => CT.App.screen + (CT.App.sheet ? '/' + CT.App.sheet : ''));
+      const room = { code: 'ABCD', mode: 'burns', at: Date.now() - 600000 };
+      const lost = await open(browser, { ctx: { viewport: { width: 390, height: 844 } }, seed: 3, storage: { 'cardtable.server': 'ws://127.0.0.1:9', 'cardtable.online.v1': { token: 'online-gone-test-token', name: 'Odane', room } } });
+      await lost.tap('#o-rejoin');                 // (it gives up after 12 seconds: meanwhile, the rest)
+      const p = await open(browser, { ctx: { viewport: { width: 390, height: 844 } }, seed: 4, storage: { 'cardtable.server': server } });
+      const create = async mode => {
+        await p.tap('[data-online="create"]'); await sleep(350);
+        await p.tap('#overlay [data-mode="' + mode + '"]'); await p.fill('#o-name', 'Odane'); await p.tap('#o-go');
+        await p.waitForSelector('.room-code', { timeout: 10000 }); await sleep(300);
+        await p.tap('#l-start'); await p.waitForSelector('#screen-table:not([hidden])', { timeout: 10000 }); await sleep(1800);
+      };
+      const closed = () => p.evaluate(() => CT.App.online.conn.receive(JSON.stringify({ t: 'error', code: 'closed', message: 'This room has closed.' })));
+      // the game carries on behind an open menu, so the table does too: Auto, and the clock
+      await create('stripme');
+      await p.evaluate(() => CT.App.table.setAuto(true)); await sleep(900);
+      await p.tap('#s-menu'); await sleep(300);
+      const plays = () => p.evaluate(() => CT.App.table.v.plays);
+      const was = await plays(); await sleep(3500);
+      check(await plays() > was + 1, 'Auto keeps turning cards over behind the menu: ' + was + ' → ' + await plays());
+      await p.keyboard.press('Escape'); await sleep(300);
+      // the room closes under the table, and the notice is put away with Back or Esc, not its button
+      await closed(); await sleep(400);
+      check(await at(p) === 'home/confirm', 'the room closed: back at the games, with a word about why');
+      await shot(p, 'gone-1-closed');
+      await p.keyboard.press('Escape'); await sleep(350);
+      check(await at(p) === 'home' && await p.evaluate(() => !!document.querySelector('.mode-tile')), 'and the games are there however it’s closed');
+      // a game against the computer is never swept away by a room
+      await p.evaluate(() => CT.App.startGame('burns', { opponents: 1, options: {} })); await sleep(500);
+      await p.evaluate(() => { CT.App.online.connect('ZZZZ', {}); });
+      for (let i = 0; i < 40 && await at(p) === 'table'; i++) await sleep(100);
+      check(await at(p) === 'table/confirm' && await p.evaluate(() => !CT.App.session.remote), 'told about a room that’s gone, you’re still at your own table');
+      await p.tap('#overlay .btn[data-close]'); await sleep(300);
+      check(await at(p) === 'table' && await p.evaluate(() => CT.App.session.clock.running), '…and the game goes on');
+      // no server at all
+      for (let i = 0; i < 80 && await lost.evaluate(() => (document.getElementById('o-rejoin') || {}).disabled); i++) await sleep(200);
+      check(await lost.evaluate(() => { const b = document.getElementById('o-rejoin'); return b && !b.disabled && b.textContent === 'Rejoin' && /Can’t reach the game server/.test(document.getElementById('toast').textContent); }), 'Rejoin with no server gives up, says so, and can be tried again');
+      await shot(lost, 'gone-2-no-server');
+      const errors = p.errors.concat(lost.errors).filter(e => !/WebSocket|ERR_/.test(e));
+      console.log('  errors:', errors.length ? errors : 'none');
+      if (errors.length) process.exitCode = 1;
+    }
+
     if (SCENARIO === 'desktop') {
       const p = await open(browser, { ctx: { viewport: { width: 1280, height: 820 }, isMobile: false, hasTouch: true, deviceScaleFactor: 1 }, seed: 5, speed: 1 });
       await shot(p, '08-desktop-home');
@@ -2385,11 +2643,11 @@ async function playGame(p, tag, want) {
       await sleep(3300);
       await shot(p, '09-desktop-table');
       // resume after reload: the save should come back
-      const before = await p.evaluate(() => { try { const s = JSON.parse(localStorage.getItem('cardtable.save.v1')); return s ? s.session.state.phase + ' set ' + s.session.state.setNo : 'none'; } catch (e) { return 'err ' + e.message; } });
+      const before = await p.evaluate(() => { try { const s = JSON.parse(localStorage.getItem('cardtable.save.v2.burns')); return s ? s.session.state.phase + ' set ' + s.session.state.setNo : 'none'; } catch (e) { return 'err ' + e.message; } });
       console.log('  saved before reload:', before);
       await p.reload({ waitUntil: 'domcontentloaded' });
       await sleep(600);
-      const after = await p.evaluate(() => { try { const raw = localStorage.getItem('cardtable.save.v1'); if (!raw) return 'no save'; const s = JSON.parse(raw); const ok = !!CT.Session.restore(s.session); return s.session.state.phase + ' set ' + s.session.state.setNo + ' restorable=' + ok + ' screen=' + CT.App.screen; } catch (e) { return 'err ' + e.message; } });
+      const after = await p.evaluate(() => { try { const raw = localStorage.getItem('cardtable.save.v2.burns'); if (!raw) return 'no save'; const s = JSON.parse(raw); const ok = !!CT.Session.restore(s.session); return s.session.state.phase + ' set ' + s.session.state.setNo + ' restorable=' + ok + ' screen=' + CT.App.screen; } catch (e) { return 'err ' + e.message; } });
       console.log('  after reload:', after);
       const resume = await p.$('#h-resume');
       console.log('  resume offered after reload:', !!resume);

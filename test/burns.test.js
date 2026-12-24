@@ -378,6 +378,14 @@ test('views never expose other hands or the deck order', () => {
   ['6H', '7S', '8S', '9D', 'QH', 'JH'].forEach(id => assert(!json.includes('"' + id + '"'), 'leaked ' + id));
 });
 
+test('the line on a saved game’s Resume card counts in plain English', () => {
+  const s = rigged({ hands: [['2S'], H1], starter: '9S' });
+  s.setNo = 3;
+  eq(Burns.describe(s, 'p0'), 'Set 3 · you hold 1 card · 1 opponent');
+  eq(Burns.describe(s, 'p1'), 'Set 3 · you hold 4 cards · 1 opponent');
+  eq(Burns.describe(rigged({ hands: [H0, H1, H2], starter: '9S' }), 'p0'), 'Just dealt · you hold 4 cards · 2 opponents');
+});
+
 test('save and restore a session mid-game', () => {
   const players = [{ id: 'p0', name: 'You' }, { id: 'p1', name: 'B', isBot: true }, { id: 'p2', name: 'C', isBot: true }];
   const clock = new CT.ManualClock(0);

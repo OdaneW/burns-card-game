@@ -78,6 +78,23 @@
     if (p && wrap.scrollWidth > wrap.clientWidth + 1) wrap.scrollTo({ left: Math.max(0, p.x - 24), behavior: UI.reducedMotion ? 'auto' : 'smooth' });
   };
 
+  /* From the keyboard: on to the next card along (dir 1) or back (-1), starting
+     from the one that has the focus, else the first (or last) that can be played. */
+  Hand.prototype.step = function (dir) {
+    var at = this.at, els = this.o.els, now = document.activeElement;
+    var ids = Object.keys(at).filter(function (id) { return els[id]; }).sort(function (a, b) { return at[a].z - at[b].z; });
+    if (!ids.length) return;
+    var i = ids.map(function (id) { return els[id]; }).indexOf(now), to;
+    if (i >= 0) to = ids[(i + dir + ids.length) % ids.length];
+    else {
+      var can = ids.filter(function (id) { return els[id].classList.contains('playable'); });
+      if (!can.length) can = ids;
+      to = can[dir > 0 ? 0 : can.length - 1];
+    }
+    els[to].focus({ preventScroll: true });
+    this.show(to);
+  };
+
   /* Where a card is right now: under your finger, if you're holding it. */
   Hand.prototype.placeOf = function (id) {
     var h = this.held;

@@ -25,6 +25,16 @@
     return names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
   }
 
+  /* A card on the table that you may take (or, with no card, no longer): a tap, or the keyboard. */
+  function offerToTake(el, card) {
+    if (card) {
+      el.dataset.take = card.id;
+      el.tabIndex = 0;
+      el.setAttribute('role', 'button');
+      el.setAttribute('aria-label', 'Take the ' + CT.cardName(card));
+    } else if (el.dataset.take) ['data-take', 'tabindex', 'role', 'aria-label'].forEach(function (a) { el.removeAttribute(a); });
+  }
+
   function BurnsTable(app, session, me, opts) {
     opts = opts || {};
     this.app = app;
@@ -55,6 +65,8 @@
   BurnsTable.prototype.destroy = function () {
     if (this.unsub) this.unsub();
     window.removeEventListener('resize', this.onResize);
+    this.root.removeEventListener('click', this.onTake);   // (the screen is every table's: this one is done with it)
+    this.root.removeEventListener('keydown', this.onTake);
     this.stopMotion();
     this.root.innerHTML = '';
     this.root.classList.remove('pen-on');   // the penalty round's layout mustn't outlive this table
@@ -81,7 +93,7 @@
     this.root.innerHTML =
       '<header class="topbar">' +
         '<button class="icon-btn" id="t-menu" type="button" aria-label="Game menu">' + UI.icon.menu + '</button>' +
-        '<span class="wordmark">BURNS</span>' +
+        '<h1 class="wordmark">BURNS</h1>' +
         '<span class="chip" id="t-set">Dealing</span>' +
         '<span class="spacer"></span>' +
         '<button class="icon-btn" id="t-music" type="button"></button>' +
@@ -101,10 +113,10 @@
             '<span class="timer-num" id="t-timer" hidden></span>' +
             '<span class="lead-label" id="t-leadlabel"></span>' +
           '</div>' +
-          '<div class="aside" id="t-aside">' +
+          '<button class="aside" id="t-aside" type="button">' +
             '<span class="pack aside-stack"><span class="card back"></span><span class="card back"></span></span>' +
             '<span class="aside-count" id="t-asidecount"></span>' +
-          '</div>' +
+          '</button>' +
         '</div>' +
         '<div class="status" id="t-status" aria-live="polite"><p class="status-main"></p><p class="status-sub"></p></div>' +
       '</div>' +
@@ -198,7 +210,7 @@
     // Stop counts the moment it's pressed
     this.pen.act.addEventListener('pointerdown', function (e) {
       var b = e.target.closest('#pen-stop');
-      if (!b || b.disabled) return;
+      if (!b || b.disabled || e.button) return;
       e.preventDefault();
       self.penaltyMove('stop', {});
     });
@@ -218,14 +230,19 @@
       tap: function (id, el) { self.tapCard(id, el); }
     });
     this.el.play.addEventListener('click', function () { if (self.selected) self.play(self.selected); });
-    this.el.deck.addEventListener('pointerdown', function (e) { e.preventDefault(); self.tapDeck(); });
+    this.el.deck.addEventListener('pointerdown', function (e) { if (e.button) return; e.preventDefault(); self.tapDeck(); });
     this.el.deck.addEventListener('keydown', function (e) {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); self.tapDeck(); }
     });
-    this.root.addEventListener('click', function (e) {
+    this.onTake = function (e) {
       var t = e.target.closest('[data-take]');
-      if (t) self.take(t.dataset.take);
-    });
+      if (!t || (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault();
+      self.take(t.dataset.take);
+    };
+    this.root.addEventListener('click', this.onTake);
+    this.root.addEventListener('keydown', this.onTake);
+    this.el.aside.addEventListener('click', function () { self.openAside(); });
   };
 
   /* ---------- update cycle ---------- */
@@ -395,7 +412,7 @@
 
   BurnsTable.prototype.renderTop = function (v) {
     this.el.set.textContent = v.phase === 'dealing' ? 'Dealing'
-      : v.phase === 'penalty' || (v.phase === 'over' && v.winReason === 'real') ? 'Penalty round' : 'Set ' + v.setNo;
+      : v.phase === 'penalty' || (v.phase === 'over' && v.winReason === 'real') ? 'Penalty' : 'Set ' + v.setNo;
   };
 
   function ordinal(n) {
@@ -480,7 +497,7 @@
     if (!entry) {
       if (st.flip) { st.flip.parentNode && st.flip.parentNode.removeChild(st.flip); st.flip = null; st.key = null; st.up = false; }
       slotEl.classList.remove('winner', 'takeable', 'gone');
-      slotEl.removeAttribute('data-take');
+      offerToTake(slotEl, null);
     } else {
       var key = v.setNo + '|' + entry.owner + '|' + entry.via;
       if (st.key !== key) {
@@ -517,7 +534,7 @@
       slotEl.classList.toggle('gone', !!entry.gone);
       var takeable = v.canTake && card && !entry.takenBy;
       slotEl.classList.toggle('takeable', !!takeable);
-      if (takeable) slotEl.dataset.take = card.id; else slotEl.removeAttribute('data-take');
+      offerToTake(slotEl, takeable ? card : null);
       if (won && pid === this.me) tag = { text: 'wins', tone: 'ember' };
       else if (entry.gone && entry.takenBy) tag = { text: '→ ' + this.name(entry.takenBy), tone: '' };
       else if (takeable) tag = { text: 'take', tone: '' };
@@ -551,10 +568,12 @@
     deck.classList.toggle('empty', v.deckCount === 0);
     UI.setPack(this.el.deckPack, v.deckCount);
     this.el.deckCount.textContent = v.deckCount === 0 ? 'empty' : v.deckCount + ' left';
-    deck.setAttribute('aria-label', v.canDraw ? 'Deck, ' + v.deckCount + ' cards. Tap to draw.' : 'Deck, ' + v.deckCount + ' cards');
+    deck.setAttribute('aria-label', 'Deck: ' + this.el.deckCount.textContent + (v.canDraw ? '. Tap to draw.' : ''));
 
     UI.setPack(this.el.asideTop, v.discard.length);
     this.el.asideCount.textContent = v.discard.length + ' aside';
+    this.el.aside.classList.toggle('some', v.discard.length > 0);
+    this.el.aside.setAttribute('aria-label', 'Cards put aside: ' + this.el.asideCount.textContent + (v.discard.length ? '. Tap to see which.' : ''));
 
     // middle of the rail: starter card, suit to follow, or who leads
     var starterEntry = null;
@@ -578,7 +597,7 @@
       label.tone = v.canLead ? 'hot' : '';
     } else if (v.suit) {
       key = 'suit:' + v.suit;
-      html = '<div class="roundel ' + (UI.isRed(v.suit) ? 'red' : '') + '" aria-label="Suit in play: ' + UI.suitPlural(v.suit) + '">' + UI.suitSvg(v.suit) + '</div>';
+      html = '<div class="roundel' + (UI.isRed(v.suit) ? ' red' : '') + '" data-suit="' + v.suit + '" role="img" aria-label="Suit in play: ' + UI.suitPlural(v.suit) + '">' + UI.suitSvg(v.suit) + '</div>';
       label.text = 'Follow ' + UI.suitPlural(v.suit);
       label.tone = acting ? 'hot' : '';
     } else {
@@ -620,7 +639,7 @@
       var takeable = v.canTake && !starterEntry.takenBy;
       starterWrap.classList.toggle('takeable', !!takeable);
       starterWrap.classList.toggle('gone', !!starterEntry.gone);
-      if (takeable) starterWrap.dataset.take = starterEntry.card.id; else starterWrap.removeAttribute('data-take');
+      offerToTake(starterWrap, takeable ? starterEntry.card : null);
       if (starterEntry.gone && starterEntry.takenBy) { label.text = '→ ' + this.name(starterEntry.takenBy); label.tone = ''; }
     }
     this.el.leadLabel.innerHTML = label.text;
@@ -1057,6 +1076,55 @@
     });
   };
 
+  /* ---------- the cards put aside ---------- */
+
+  /* Everyone saw these when they were revealed (and they're all in the
+     play-by-play), so tapping the pile shows them again: the last set, and
+     which cards of each suit have gone. */
+  BurnsTable.prototype.openAside = function () {
+    var v = this.v, self = this;
+    if (!v || this.app.tutorial) return;       // (a lesson's pile is only there to look right)
+    if (!v.discard.length) { UI.toast('Nothing put aside yet. Each set goes here once it’s won.'); return; }
+    var gone = {}, mine = {};
+    v.discard.forEach(function (c) { gone[c.id] = true; });
+    v.table.forEach(function (e) { if (e.card && !e.takenBy) gone[e.card.id] = true; });
+    v.hand.forEach(function (c) { mine[c.id] = true; });
+    var set = v.revealed || !this.lastSet ? null : this.lastSet;   // (while a set is face up, it's there to see)
+    var last = !set ? '' : '<section><h3>Set ' + set.no + '</h3><div class="aside-set">' + set.cards.filter(function (x) { return x.owner; }).map(function (x) {
+      return '<div class="' + (x.owner === set.winner ? 'won' : '') + '" data-id="' + x.card.id + '"><span class="nm">' + self.name(x.owner) + '</span></div>';
+    }).join('') + '</div></section>';
+    var grid = CT.SUITS.map(function (s) {
+      var out = [], cells = CT.RANKS.map(function (r) {
+        var id = r + s;
+        if (gone[id]) out.push(r);
+        return '<i class="' + (gone[id] ? 'gone' : mine[id] ? 'mine' : '') + '">' + r + '</i>';
+      }).join('');
+      return '<div class="aside-suit" role="img" aria-label="' + UI.esc(UI.suitPlural(s) + ' gone: ' + (out.join(', ') || 'none')) + '">' + UI.suit(s) + cells + '</div>';
+    }).join('');
+    var sheet = this.app.openSheet('aside', this.app.sheetHead('Cards put aside') + '<div class="aside-sheet">' + last +
+      '<section><h3>Gone so far</h3><div class="aside-grid">' + grid + '</div>' +
+      '<p class="help">Crossed out: played and gone. Ringed: in your hand. The rest are in the deck or someone else’s hand.</p></section></div>' +
+      '<button class="btn btn-primary" type="button" data-close>Back to the table</button>', { label: 'Cards put aside' });
+    this.app.wireClose(sheet);
+    sheet.querySelectorAll('.aside-set [data-id]').forEach(function (el) {
+      var id = el.dataset.id;
+      el.insertBefore(UI.makeCard({ id: id, rank: id.slice(0, -1), suit: id.slice(-1) }), el.firstChild);
+    });
+  };
+
+  /* The arrow keys: along your hand, or along the cards you may take. */
+  BurnsTable.prototype.step = function (dir) {
+    if (!this.v || !this.v.canTake) return false;
+    var all = Array.prototype.slice.call(this.root.querySelectorAll('[data-take]')), i = all.indexOf(document.activeElement);
+    if (all.length) all[i < 0 ? (dir > 0 ? 0 : all.length - 1) : (i + dir + all.length) % all.length].focus();
+    return true;
+  };
+
+  BurnsTable.prototype.usesHand = 'pick a card, then play it';
+  BurnsTable.prototype.keys = {
+    d: { does: 'draw a card', run: function () { this.tapDeck(); } }
+  };
+
   /* ---------- sounds and notices for things other players did ---------- */
 
   BurnsTable.prototype.react = function (events, v) {
@@ -1175,6 +1243,7 @@
         this.pushLog(list(e.players.map(N)) + ' can’t follow ' + UI.suit(e.suit) + ' and can’t draw.');
         break;
       case 'reveal':
+        this.lastSet = { no: this.lastSetNo || v.setNo, cards: e.cards.slice(), winner: null };
         this.pushLog('Reveal: ' + e.cards.filter(function (c) { return c.owner; }).map(function (c) {
           return N(c.owner) + ' ' + UI.cardText(c.card);
         }).join(' · '));
@@ -1188,6 +1257,7 @@
           (e.auto ? ', picked at random when time ran out.' : '.'));
         break;
       case 'setWon':
+        if (this.lastSet) this.lastSet.winner = e.player;
         if (e.card) this.pushLog(N(e.player) + ' won the set with ' + UI.cardText(e.card) + '.', 'win');
         break;
       case 'gameOver':

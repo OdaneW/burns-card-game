@@ -191,7 +191,7 @@
     this.root.innerHTML =
       '<header class="topbar">' +
         '<button class="icon-btn" id="s-menu" type="button" aria-label="Game menu">' + UI.icon.menu + '</button>' +
-        '<span class="wordmark">STRIP-ME</span>' +
+        '<h1 class="wordmark">STRIP-ME</h1>' +
         '<span class="chip" id="s-round"></span>' +
         '<span class="spacer"></span>' +
         '<button class="icon-btn" id="s-music" type="button"></button>' +
@@ -232,7 +232,7 @@
     this.el.music.addEventListener('click', function () { self.app.toggleMusic(); });
     this.el.sound.addEventListener('click', function () { self.app.toggleSound(); });
     // a card goes over on the press, not the release: paying four should be quick
-    this.el.deck.addEventListener('pointerdown', function (e) { e.preventDefault(); self.tapDeck(); });
+    this.el.deck.addEventListener('pointerdown', function (e) { if (e.button) return; e.preventDefault(); self.tapDeck(); });
     this.el.deck.addEventListener('keydown', function (e) {
       if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); self.tapDeck(); }
     });
@@ -573,6 +573,12 @@
 
   StripMeTable.prototype.nudge = function (el) {
     UI.again(el, 'nudge');
+  };
+
+  StripMeTable.prototype.keys = {
+    ' ': { does: 'turn over your top card', run: function () { this.tapDeck(); } },
+    s: { does: 'shuffle your deck', run: function () { if (this.v && this.v.canShuffle) this.shuffle(); } },
+    a: { does: 'Auto on or off', run: function () { this.setAuto(!this.auto); } }
   };
 
   /* ---------- the strip sequence ---------- */

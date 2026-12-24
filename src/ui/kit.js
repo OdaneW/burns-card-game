@@ -22,14 +22,15 @@
   UI.suitSvg = function (suit) {
     return '<svg class="si" viewBox="0 0 100 100" aria-hidden="true"><use href="#suit-' + suit + '"/></svg>';
   };
-  /** Suit icon for running text, coloured for the dark board. */
-  UI.suit = function (suit) {
-    return '<span class="' + (UI.isRed(suit) ? 'suit-red' : 'suit-black') + '" aria-label="' + PLURAL[suit] + '">' + UI.suitSvg(suit) + '</span>';
-  };
+  /* Something of a suit in running text, coloured for the dark board (data-suit
+     is for the four-colour deck, in Settings), and read out by its name. */
+  function inSuit(suit, cls, name, html) {
+    return '<span class="' + cls + (UI.isRed(suit) ? 'suit-red' : 'suit-black') + '" data-suit="' + suit + '" role="img" aria-label="' + UI.esc(name) + '">' + html + '</span>';
+  }
+  /** Suit icon for running text. */
+  UI.suit = function (suit) { return inSuit(suit, '', PLURAL[suit], UI.suitSvg(suit)); };
   /** "K♥" for running text. */
-  UI.cardText = function (card) {
-    return '<span class="ct ' + (UI.isRed(card.suit) ? 'suit-red' : 'suit-black') + '" aria-label="' + UI.esc(CT.cardName(card)) + '">' + card.rank + UI.suitSvg(card.suit) + '</span>';
-  };
+  UI.cardText = function (card) { return inSuit(card.suit, 'ct ', CT.cardName(card), card.rank + UI.suitSvg(card.suit)); };
 
   UI.cardFace = function (card) {
     var r = card.rank;
@@ -50,6 +51,7 @@
     var key = card ? card.id : 'back';
     if (el.dataset.card === key) return el;
     el.dataset.card = key;
+    if (el.tagName !== 'BUTTON') el.setAttribute('role', 'img');
     el.classList.remove('red', 'back');
     el.classList.add('card');
     if (card) {
@@ -70,9 +72,10 @@
     flip.className = 'flip';
     flip.dataset.up = '0';
     inner.className = 'flip-in';
-    var front = UI.makeCard(null);
+    var front = UI.makeCard(null), back = UI.makeCard(null);
     front.classList.add('front');
-    inner.appendChild(UI.makeCard(null));
+    back.setAttribute('aria-hidden', 'true');   // the front says which card it is, once anyone may know
+    inner.appendChild(back);
     inner.appendChild(front);
     flip.appendChild(inner);
     return { flip: flip, inner: inner, front: front };
@@ -88,7 +91,7 @@
   };
 
   /* ---------- toast ---------- */
-  var toastTimer = null;
+  var toastTimer = null, toastFollow = null;
   /* At a table it sits on the felt just above the element marked data-toast (your row,
      or the line that says what's happening), so it never covers a card or a button; and
      clear of the tutorial's note, if one's up. */
@@ -110,15 +113,19 @@
     el.innerHTML = html;
     placeToast(el);
     UI.again(el, 'show');
+    // what it sits above can grow or move meanwhile (one line of status becoming three)
+    clearInterval(toastFollow);
+    toastFollow = setInterval(function () { placeToast(el); }, 100);
     clearTimeout(toastTimer);
     // up for at least as long as it takes to read; longer messages stay longer
     var read = 1200 + 55 * (el.textContent || '').length;
-    toastTimer = setTimeout(function () { el.classList.remove('show'); }, Math.max(ms || 1900, read));
+    toastTimer = setTimeout(UI.toastHide, Math.max(ms || 1900, read));
   };
   /* Take a toast down early, e.g. when the tutorial moves on to a new note. */
   UI.toastHide = function () {
     var el = document.getElementById('toast');
     clearTimeout(toastTimer);
+    clearInterval(toastFollow);
     if (el) el.classList.remove('show');
   };
 

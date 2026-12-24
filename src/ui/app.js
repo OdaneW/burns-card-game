@@ -7,7 +7,8 @@
 (function (CT) {
   'use strict';
   var UI = CT.UI;
-  var SAVE_KEY = 'cardtable.save.v1';
+  var SAVE_KEY = 'cardtable.save.v2.';            // + the mode: every game keeps its own game in progress
+  var OLD_SAVE_KEY = 'cardtable.save.v1';         // one for all of them, up to version 0.13
   var SETTINGS_KEY = 'cardtable.settings.v1';
   var STATS_KEY = 'cardtable.stats.v1';
   var TUTORIALS_KEY = 'cardtable.tutorials.v1';   // per mode: 'offered' or 'started'
@@ -75,19 +76,23 @@
       this.tutorialLog = UI.store.get(TUTORIALS_KEY, {}) || {};
       UI.Settings.apply(this.settings);
 
-      // Browsers only allow audio after a tap; start the music on the first one.
-      document.addEventListener('pointerdown', function () {
+      this.migrateSave();
+
+      // Browsers only allow audio after a tap (or a key); start the music on the first one.
+      var touched = function () {
         self.touchedAt = Date.now();
         UI.Sound.unlock();
         if (UI.Music.on && !UI.Music.playing) UI.Music.start();
-      }, true);
+      };
+      document.addEventListener('pointerdown', touched, true);
+      document.addEventListener('keydown', touched, true);
       // every button gives a little knock, except those with a sound of their own
       document.addEventListener('click', function (e) {
         var b = e.target.closest && e.target.closest('button, .mode-tile');
         if (b && !b.disabled && !b.matches(OWN_SOUND)) UI.Sound.play('tap', { pan: UI.panOf(b) * 0.6 });
       }, true);
       document.addEventListener('visibilitychange', function () { self.onVisibility(); });
-      document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && self.sheet && self.sheet !== 'result') self.closeSheet(); });
+      document.addEventListener('keydown', function (e) { self.onKey(e); });
       $('overlay').addEventListener('click', function (e) { if (e.target === this && self.sheet !== 'confirm' && self.sheet !== 'intro') self.closeSheet(); });
       setInterval(function () { self.loop(); }, 50);
       setInterval(function () { self.save(); self.keepAwake(); }, 2500);
@@ -142,6 +147,16 @@
       UI.store.set(SETTINGS_KEY, s);
     },
 
+    /* There used to be one game in progress for all of them, so starting
+       another game threw it away. It moves to its own game's place. */
+    migrateSave: function () {
+      var old = UI.store.get(OLD_SAVE_KEY, null);
+      if (!old) return;
+      var id = old.session && old.session.modeId;
+      if (id && !UI.store.get(SAVE_KEY + id, null)) UI.store.set(SAVE_KEY + id, old);
+      UI.store.del(OLD_SAVE_KEY);
+    },
+
     /* ---------- screens ---------- */
 
     show: function (name) {
@@ -160,22 +175,18 @@
       if (this.session && this.session.state.phase !== 'over') { this.session.pause(); this.save(); }
       this.settle();
       this.show('home');
-      var save = this.loadSave();
+      var saves = this.saves();
       var modes = CT.listModes();
       var html =
         '<header class="home-head"><h1 class="home-title">Pick a game</h1>' +
         '<button class="icon-btn" id="h-music" type="button"></button>' +
         '<button class="icon-btn" id="h-sound" type="button"></button>' +
         '<button class="icon-btn" id="h-settings" type="button" aria-label="Settings">' + UI.icon.gear + '</button></header>';
-      if (save) {
-        var st = save.session.state;
-        var mode = CT.getMode(save.session.modeId);
-        var line = mode && mode.describe ? mode.describe(st, save.me) : '';
-        html += '<div class="resume"><p>' + UI.esc(mode ? mode.name : 'Game') + ' in progress' +
-          (line ? '<small>' + UI.esc(line) + '</small>' : '') + '</p>' +
-          '<button class="btn btn-primary" id="h-resume" type="button">Resume</button></div>';
-      }
-      if (this.online) html += this.online.rejoinHtml();
+      var going = saves.map(function (s, i) {
+        var name = CT.getMode(s.session.modeId).name;
+        return self.resumeHtml(s, name + ' in progress', 'data-resume="' + s.session.modeId + '" aria-label="Resume ' + UI.esc(name) + '"' + (i ? '' : ' id="h-resume"'));
+      }).join('') + (this.online ? this.online.rejoinHtml() : '');
+      if (going) html += '<section class="going" aria-label="Games in progress">' + going + '</section>';
       html += '<section class="modes">';
       modes.forEach(function (m) {
         var sign = (UI.signs || {})[m.id] || {}, rec = self.stats[m.id];
@@ -199,7 +210,9 @@
       this.paintAudio();
       $('h-music').addEventListener('click', function () { self.toggleMusic(); });
       $('h-sound').addEventListener('click', function () { self.toggleSound(); });
-      if (save) $('h-resume').addEventListener('click', function () { self.resume(save); });
+      home.querySelectorAll('[data-resume]').forEach(function (b, i) {
+        b.addEventListener('click', function () { self.resume(saves[i]); });
+      });
       $('h-settings').addEventListener('click', function () { self.openSettings(); });
       // anywhere on a game's sign plays it, except its "?"
       home.querySelectorAll('.mode-tile').forEach(function (t) {
@@ -215,6 +228,14 @@
       if (this.friends) this.friends.wireHome(home);
     },
 
+    /* A game in progress and where it had got to, with its Resume button. */
+    resumeHtml: function (save, title, attrs) {
+      var mode = CT.getMode(save.session.modeId);
+      var line = mode.describe ? mode.describe(save.session.state, save.me) : '';
+      return '<div class="resume"><p>' + UI.esc(title) + (line ? '<small>' + UI.esc(line) + '</small>' : '') + '</p>' +
+        '<button class="btn btn-primary" type="button" ' + attrs + '>Resume</button></div>';
+    },
+
     modeSettings: function (mode) {
       var cfg = this.settings[mode.id] || {};
       return {
@@ -227,6 +248,7 @@
       var self = this;
       var mode = CT.getMode(modeId);
       var cfg = this.modeSettings(mode);
+      var save = this.loadSave(modeId);
       this.show('setup');
       var fixed = mode.players.min === mode.players.max;
       var opp = '';
@@ -246,12 +268,15 @@
         '<h1 class="home-title">New game</h1></header>' +
         '<div class="setup-body">' +
           '<div class="setup-sign sign" data-mode="' + mode.id + '">' + wordmark(mode, 'h2') + '<p class="tag">' + UI.esc(mode.tagline || '') + '</p>' + fanHtml(mode) + '</div>' +
+          (save ? this.resumeHtml(save, 'Game in progress', 'id="s-resume"') : '') +
+          this.recordLine(mode) +
           '<section class="field"><h3 id="lbl-opp">' + (fixed ? 'Players' : 'Opponents') + '</h3>' +
           (fixed ? '' : '<div class="seg" role="group" aria-labelledby="lbl-opp">' + opp + '</div>') +
           '<p class="help" id="help-opp"></p></section>' +
           (opts ? '<p class="eyebrow">Game choices</p>' + opts : '') +
         '</div>' +
-        '<div class="setup-foot"><button class="btn btn-primary btn-wide" id="s-deal" type="button">Deal</button>' +
+        '<div class="setup-foot"><button class="btn btn-primary btn-wide" id="s-deal" type="button">' + (save ? 'Deal a new game' : 'Deal') + '</button>' +
+        (save ? '<p class="foot-note">This ends the game in progress.</p>' : '') +
         '<button class="link-btn" id="s-rules" type="button">How to play</button></div>';
 
       fillFans($('screen-setup'));
@@ -279,12 +304,15 @@
         paint();
       };
       paint();
-      $('screen-setup').addEventListener('click', function (e) {
+      // (on this page, not the screen, which every game's setup shares: a choice here once changed the others' too)
+      $('screen-setup').querySelector('.setup-body').addEventListener('click', function (e) {
         var b = e.target.closest('button');
         if (!b) return;
         if (b.dataset.opp != null) store({ opponents: +b.dataset.opp });
         else if (b.dataset.opt) store({ opt: b.dataset.opt, val: b.dataset.val });
       });
+      if (save) $('s-resume').addEventListener('click', function () { self.resume(save); });
+      if ($('s-record')) $('s-record').addEventListener('click', function () { self.openRecord(mode.id); });
       $('s-back').addEventListener('click', function () { self.showHome(); });
       $('s-rules').addEventListener('click', function () { self.openRules(mode.id, self.modeSettings(mode).options); });
       $('s-deal').addEventListener('click', function () {
@@ -341,7 +369,9 @@
 
     /* An online game on the table: the same table screens, fed by the server. */
     attachOnline: function (session, opts) {
+      if (this.tutorial) this.tutorial.exit();
       if (this.sheet !== 'rules') this.closeSheet(true);
+      this.save();                     // a game against the computer waits for you
       this.freshTable();
       this.session = session;
       this.celebrated = false;
@@ -372,9 +402,7 @@
     shouldOfferTutorial: function (modeId) {
       if (!(UI.tutorials && UI.tutorials[modeId]) || this.tutorialLog[modeId]) return false;
       var s = this.stats[modeId];
-      if (s && s.played) return false;
-      var save = UI.store.get(SAVE_KEY, null);
-      return !(save && save.session && save.session.modeId === modeId);
+      return !(s && s.played) && !UI.store.get(SAVE_KEY + modeId, null);
     },
 
     noteTutorial: function (modeId, what) {
@@ -443,7 +471,7 @@
 
     resume: function (save) {
       var session = CT.Session.restore(save.session);
-      if (!session) { UI.store.del(SAVE_KEY); return false; }
+      if (!session) { UI.store.del(SAVE_KEY + save.session.modeId); return false; }
       this.game = save.game;
       this.attach(session, true);
       return true;
@@ -456,20 +484,29 @@
 
     save: function () {
       if (!this.session || this.tutorial || this.session.remote) return;   // online games live on the server
-      if (this.session.state.phase === 'over') { UI.store.del(SAVE_KEY); return; }
+      if (this.session.state.phase === 'over') { UI.store.del(SAVE_KEY + this.session.mode.id); return; }
       var s = this.currentSave();
-      if (s) UI.store.set(SAVE_KEY, s);
+      if (s) UI.store.set(SAVE_KEY + s.session.modeId, s);
     },
 
-    loadSave: function () {
-      var s = UI.store.get(SAVE_KEY, null);
+    loadSave: function (modeId) {
+      var s = UI.store.get(SAVE_KEY + modeId, null);
       if (!s || !s.session || !s.session.state || s.session.state.phase === 'over') return null;
       if (!CT.Session.restore(s.session)) return null;
       return s;
     },
 
+    /* Every game left part-way, the latest first. */
+    saves: function () {
+      var self = this;
+      return CT.listModes().map(function (m) { return self.loadSave(m.id); }).filter(Boolean)
+        .sort(function (a, b) { return (b.savedAt || 0) - (a.savedAt || 0); });
+    },
+
     loop: function () {
-      if (!this.session || this.screen !== 'table' || this.sheet) return;
+      if (!this.session || this.screen !== 'table') return;
+      // a game here waits while a sheet is open; one online carries on, and so does its clock
+      if (this.sheet && !this.session.remote) return;
       this.session.tick();
       if (this.table) this.table.frame();
     },
@@ -580,10 +617,13 @@
     openSheet: function (name, html, opts) {
       var ov = $('overlay'), swap = !ov.hidden && !!this.sheet;   // one sheet turning into another
       if (!swap && name !== 'result') UI.Sound.play('open');
+      if (!swap) UI.toastHide();       // (it was about what's behind the sheet now)
       ov.className = 'overlay' + (opts && opts.center ? ' center' : '') + (swap ? ' swap' : '');
       ov.innerHTML = '<div class="sheet ' + ((opts && opts.cls) || '') + '" role="dialog" aria-modal="true" aria-label="' + UI.esc((opts && opts.label) || name) + '">' + html + '</div>';
       ov.hidden = false;
+      if (!swap) this.opener = document.activeElement;
       this.sheet = name;
+      this.behindSheet(true);
       if (this.session) this.session.pause();
       var first = ov.querySelector('button');
       if (first) try { first.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
@@ -591,16 +631,26 @@
     },
 
     closeSheet: function (silent) {
-      var ov = $('overlay');
-      if (this.sheet) {
+      var ov = $('overlay'), was = this.sheet, opener = this.opener;
+      if (was) {
         UI.leaveSheet(ov);
         if (!silent) UI.Sound.play('close');
       }
       ov.hidden = true;
       ov.innerHTML = '';
       this.sheet = null;
+      this.opener = null;
       this.logOpen = false;
-      if (!silent) this.resumePlay();
+      this.behindSheet(false);
+      if (was && opener && opener.tagName === 'BUTTON' && opener.isConnected) opener.focus({ preventScroll: true });
+      if (silent) return;
+      this.resumePlay();
+      if (was === 'result') this.offerNext();
+    },
+
+    /* While a sheet is up, the keyboard and screen readers stay in it. */
+    behindSheet: function (on) {
+      document.querySelectorAll('#app, .coach').forEach(function (el) { el.inert = on; });
     },
 
     sheetHead: function (title) {
@@ -617,6 +667,7 @@
       var sections = mode.rules(options).map(function (r) {
         return '<section><h3>' + UI.esc(r.title) + '</h3><p>' + UI.esc(r.text) + '</p></section>';
       }).join('');
+      var keys = this.keysHtml(mode);
       var chosen = (mode.options || []).filter(function (o) { return CT.optionShown(o, options); }).map(function (o) {
         var c = o.choices.filter(function (x) { return x.value === options[o.id]; })[0];
         return UI.esc(o.label) + ': ' + UI.esc(c ? c.label : '');
@@ -636,13 +687,22 @@
           '<p class="eyebrow">Or read the rules</p>'
         : '';
       var sheet = this.openSheet('rules', this.sheetHead('How to play ' + UI.esc(mode.name)) + tutorial +
-        '<div class="rules">' + sections + (chosen ? '<p class="house">Rule choices for this table · ' + chosen + '</p>' : '') + '</div>' +
+        '<div class="rules">' + sections + keys + (chosen ? '<p class="house">Rule choices for this table · ' + chosen + '</p>' : '') + '</div>' +
         '<button class="btn ' + (Tutorial ? 'btn-ghost' : 'btn-primary') + '" type="button" data-close>Got it</button>', { label: 'How to play' });
       this.wireClose(sheet);
       if (Tutorial) $('r-tutorial').addEventListener('click', function () { self.startTutorial(modeId); });
       sheet.querySelectorAll('[data-lesson]').forEach(function (b) {
         b.addEventListener('click', function () { self.startTutorial(modeId, Number(b.dataset.lesson)); });
       });
+    },
+
+    /* The keys at a mode's table, for anyone with a mouse and keyboard. */
+    keysHtml: function (mode) {
+      if (!window.matchMedia || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return '';
+      var P = (UI.presenters[mode.presenter] || {}).prototype || {}, keys = P.keys || {};
+      var list = (P.usesHand ? [['← →', 'move along your hand'], ['Enter', P.usesHand]] : [])
+        .concat(Object.keys(keys).map(function (k) { return [k === ' ' ? 'Space' : k.toUpperCase(), keys[k].does]; }), [['Esc', 'the menu, or close what’s open']]);
+      return '<section><h3>Keyboard</h3><p class="keys">' + list.map(function (x) { return '<span><kbd>' + x[0] + '</kbd> ' + UI.esc(x[1]) + '</span>'; }).join('') + '</p></section>';
     },
 
     openMenu: function () {
@@ -658,13 +718,14 @@
         $('m-leave').addEventListener('click', function () { self.tutorial.exit(); });
         return;
       }
+      var over = !!this.session && this.session.state.phase === 'over';
       var sheet = this.openSheet('menu', this.sheetHead('Game menu') +
         '<div class="menu-list">' +
-          '<button class="btn btn-primary" type="button" data-close>Keep playing</button>' +
+          '<button class="btn btn-primary" type="button" data-close>' + (over ? 'Back to the table' : 'Keep playing') + '</button>' +
           '<button class="btn btn-ghost" type="button" id="m-rules">How to play</button>' +
           '<button class="btn btn-ghost" type="button" id="m-log">Play-by-play</button>' +
           '<button class="btn btn-ghost" type="button" id="m-settings">Settings</button>' +
-          '<button class="btn btn-ghost" type="button" id="m-new">New game</button>' +
+          '<button class="btn btn-ghost" type="button" id="m-new">' + (over ? 'Play again' : 'New game') + '</button>' +
           '<button class="btn btn-ghost" type="button" id="m-home">Back to games</button>' +
         '</div><div id="m-confirm"></div>', { label: 'Game menu' });
       this.wireClose(sheet);
@@ -673,7 +734,6 @@
       $('m-settings').addEventListener('click', function () { self.openSettings(); });
       $('m-home').addEventListener('click', function () { self.closeSheet(true); self.showHome(); });
       $('m-new').addEventListener('click', function () {
-        var over = self.session.state.phase === 'over';
         if (over) { self.closeSheet(true); self.playAgain(); return; }
         $('m-confirm').innerHTML = '<div class="confirm"><p>Start a new game? This one ends without a result.</p>' +
           '<div class="confirm-actions"><button class="btn btn-primary" type="button" id="m-yes">Start new game</button>' +
@@ -718,7 +778,7 @@
       var won = (v.winners || []).indexOf(me || 'p0') >= 0;
       CT.Standings.record(this.stats, this.session.mode, won, v.tally, !!key, Date.now());
       UI.store.set(STATS_KEY, this.stats);
-      if (!key) UI.store.del(SAVE_KEY);
+      if (!key) UI.store.del(SAVE_KEY + this.session.mode.id);
       if (this.friends) this.friends.gamePlayed();
     },
 
@@ -746,11 +806,14 @@
         ? (iWon ? 'SHARED WIN' : raw.join(' & ').toUpperCase() + ' WIN')
         : (iWon ? 'YOU WIN' : String(raw[0] || '').toUpperCase() + ' WINS');
       var r = (this.table && this.table.result) ? this.table.result(v) : {};
+      title = r.title || title;
+      // a long name gets smaller letters: a word can't be split over two lines
+      var longest = Math.max.apply(null, title.split(' ').map(function (w) { return Array.from(w).length; }));
       var sheet = this.openSheet('result',
         '<div class="result-main">' +
           '<p class="eyebrow">' + UI.esc(this.session.mode.name) + (r.when ? ' · ' + r.when : '') + '</p>' +
-          '<h2 class="wordmark">' + UI.esc(r.title || title) + '</h2>' +
-          (r.why ? '<p class="result-why">' + r.why + '</p>' : '') + (r.body || '') +
+          '<h2 class="wordmark" style="--longest:' + longest + '">' + UI.esc(title) + '</h2>' +
+          (r.why ? '<p class="result-why">' + r.why + '</p>' : '') + (r.body || '') + this.formLine(this.session.mode, iWon) +
         '</div>' +
         '<div class="result-actions">' + (online ? this.online.resultActions() :
           '<button class="btn btn-primary" type="button" id="r-again">Play again</button>' +
@@ -766,6 +829,83 @@
       $('r-setup').addEventListener('click', function () { self.closeSheet(true); self.openSetup(self.session.mode.id); });
       $('r-table').addEventListener('click', function () { self.closeSheet(); });
       $('r-home').addEventListener('click', function () { self.closeSheet(true); self.showHome(); });
+    },
+
+    /* A finished table, with the result put away: the way on, under the line
+       that says who won. (The menu used to be the only one.) */
+    offerNext: function () {
+      var self = this, table = $('screen-table');
+      if (this.screen !== 'table' || this.tutorial || !this.session || this.session.state.phase !== 'over' || table.querySelector('.next-row')) return;
+      // Burns's penalty round covers the usual line
+      var box = table.classList.contains('pen-on') ? $('pen-act') : table.querySelector('.status');
+      if (!box) return;
+      var remote = this.session.remote, row = document.createElement('div');
+      row.className = 'next-row';
+      row.innerHTML = (!remote || this.online.isHost() ? '<button class="btn btn-primary" type="button" id="n-again">Play again</button>' : '') +
+        '<button class="btn btn-ghost" type="button" id="n-result">See the result</button>';
+      box.appendChild(row);
+      if ($('n-again')) $('n-again').addEventListener('click', function () { if (remote) self.online.conn.send({ t: 'start' }); else self.playAgain(); });
+      $('n-result').addEventListener('click', function () { self.showResult(self.table.v); });
+    },
+
+    /* ---------- your record ---------- */
+
+    /* Under the result: a winning streak, or how you're doing in this game. */
+    formLine: function (mode, won) {
+      var rec = this.stats[mode.id];
+      if (!rec || !(rec.played > 1)) return '';
+      return '<p class="result-form">' + (won && rec.streak > 1 ? '<b>' + rec.streak + ' wins in a row!</b>' + (rec.streak === rec.bestStreak && rec.streak > 2 ? ' Your best streak yet.' : '')
+        : 'You’ve won ' + rec.won + ' of ' + rec.played + ' games of ' + UI.esc(mode.shortName || mode.name) + '.') + '</p>';
+    },
+
+    /* On a game's setup: your record in a line, and a tap for the rest of it. */
+    recordLine: function (mode) {
+      var rec = this.stats[mode.id];
+      if (!rec || !rec.played) return '';
+      return '<button class="record-line" type="button" id="s-record">' + UI.icon.cup +
+        '<span><b>' + rec.won + ' won</b> of ' + rec.played + (rec.bestStreak > 1 ? ' · best streak ' + rec.bestStreak : '') + '</span>' + UI.icon.next + '</button>';
+    },
+
+    /* Everything this phone has counted for you in one game, and online games
+       on their own once there are some. */
+    openRecord: function (modeId) {
+      var mode = CT.getMode(modeId), S = CT.Standings, all = this.stats;
+      var cols = [{ name: 'All games', online: false }];
+      if (S.recordFor(all, modeId, true).played) cols.push({ name: 'Online', online: true });
+      var rows = S.details(modeId).map(function (m) {
+        return '<tr><th scope="row">' + UI.esc(m.label) + (m.note ? ' <small>' + UI.esc(m.note) + '</small>' : '') + '</th>' + cols.map(function (c) {
+          var x = m.get(S.recordFor(all, modeId, c.online), all, c.online);
+          return '<td>' + (x == null ? '–' : UI.esc(m.fmt(x))) + '</td>';
+        }).join('') + '</tr>';
+      }).join('');
+      var sheet = this.openSheet('record', this.sheetHead('Your record') +
+        '<p class="sheet-sub">' + UI.esc(mode.name) + ' · kept on this phone</p>' +
+        '<div class="vs-wrap"><table class="vs"><thead><tr><td></td>' + cols.map(function (c) { return '<th scope="col">' + c.name + '</th>'; }).join('') + '</tr></thead>' +
+          '<tbody>' + rows + '</tbody></table></div>' +
+        '<button class="btn btn-primary" type="button" data-close>Done</button>', { label: 'Your record' });
+      this.wireClose(sheet);
+    },
+
+    /* ---------- the keyboard ---------- */
+
+    /* For anyone playing on a computer. Esc closes what's open, or opens the
+       menu at a table; the arrows move along your hand (Enter picks a card,
+       and plays it); and each table has keys of its own (its `keys`). */
+    onKey: function (e) {
+      var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if ((e.repeat && !step) || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      var social = this.online && this.online.social, chatting = !!(social && social.isOpen);
+      if (e.key === 'Escape') {
+        if (this.sheet || chatting || this.screen === 'table') { e.preventDefault(); this.goBack(); }
+        return;
+      }
+      if (this.screen !== 'table' || this.sheet || chatting || !this.table) return;
+      var at = document.activeElement, on = at && at !== document.body ? at : null;
+      if (on && /^(INPUT|TEXTAREA)$/.test(on.tagName)) return;
+      if (step && this.table.cards) { e.preventDefault(); if (!(this.table.step && this.table.step(step))) this.table.cards.step(step); return; }
+      if (e.key === ' ' && on && on.tagName === 'BUTTON') return;   // it presses that button
+      var key = (this.table.keys || {})[String(e.key || '').toLowerCase()];
+      if (key) { e.preventDefault(); key.run.call(this.table); }
     }
   };
 

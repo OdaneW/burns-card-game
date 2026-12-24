@@ -114,7 +114,7 @@
     this.root.innerHTML =
       '<header class="topbar">' +
         '<button class="icon-btn" id="d-menu" type="button" aria-label="Game menu">' + UI.icon.menu + '</button>' +
-        '<span class="wordmark">DONKEY</span>' +
+        '<h1 class="wordmark">DONKEY</h1>' +
         '<span class="chip" id="d-round"></span>' +
         '<span class="spacer"></span>' +
         '<button class="icon-btn" id="d-music" type="button"></button>' +
@@ -207,7 +207,7 @@
     this.el.pass.addEventListener('click', function () { if (self.selected) self.pass(self.selected); });
     this.el.declare.addEventListener('click', function () { self.declare(); });
     // the race is won on the press, not the release
-    this.el.slap.addEventListener('pointerdown', function (e) { e.preventDefault(); self.slap(); });
+    this.el.slap.addEventListener('pointerdown', function (e) { if (e.button) return; e.preventDefault(); self.slap(); });
     this.el.slap.addEventListener('keydown', function (e) {
       if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); self.slap(); }
     });
@@ -724,6 +724,11 @@
     this.send('call', { call: call }, function (res) {
       if (!res.ok) UI.toast(UI.esc(res.message));
     });
+  };
+
+  DonkeyTable.prototype.usesHand = 'pick a card, then pass it';
+  DonkeyTable.prototype.keys = {
+    f: { does: 'put down four of a kind', run: function () { if (this.v && this.v.canDeclare) this.declare(); } }
   };
 
   /* ---------- sounds and notices ---------- */
